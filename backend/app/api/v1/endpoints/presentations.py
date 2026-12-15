@@ -29,7 +29,8 @@ class PresentationLaunchResponse(BaseModel):
 
 
 def _build_presentation_csp() -> str:
-    frame_ancestors = " ".join(settings.FRONTEND_ORIGINS) or "'none'"
+    extra = " ".join(settings.FRONTEND_ORIGINS)
+    frame_ancestors = f"'self' {extra}".strip()
     ext_src = " https:" if settings.HTML_PRESENTATION_ALLOW_HTTPS_ASSETS else ""
     return "; ".join([
         "sandbox allow-scripts allow-forms",
