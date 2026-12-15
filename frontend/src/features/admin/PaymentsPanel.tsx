@@ -53,6 +53,12 @@ export const PaymentsPanel: React.FC = () => {
     last_sync_summary: {},
   });
   const [syncing, setSyncing] = useState(false);
+  const [crmSyncing, setCrmSyncing] = useState(false);
+  const [crmResult, setCrmResult] = useState<Record<string, number> | null>(null);
+  const [defaultTeacherPw, setDefaultTeacherPw] = useState("Teacher123!");
+  const [defaultStudentPw, setDefaultStudentPw] = useState("Student123!");
+  const [importAttendance, setImportAttendance] = useState(true);
+  const [importPayments, setImportPayments] = useState(true);
 
   const load = async (targetMonth = month) => {
     const [cfg, overview, rcpts] = await Promise.all([
@@ -89,6 +95,29 @@ export const PaymentsPanel: React.FC = () => {
       await load(month);
     } catch (err) {
       notify(getApiErrorMessage(err, "Sozlamalarni saqlab bo'lmadi."), "error");
+    }
+  };
+
+  const handleFullCrmImport = async () => {
+    setCrmSyncing(true);
+    try {
+      const res = await paymentsApi.syncFullCrmSheet({
+        sheet_url: settings.google_sheet_url || undefined,
+        default_teacher_password: defaultTeacherPw,
+        default_student_password: defaultStudentPw,
+        import_attendance: importAttendance,
+        import_payments: importPayments,
+      });
+      setCrmResult(res.counts);
+      notify(
+        `CRM Google Sheets to'liq import qilindi! (${res.counts.students} talaba, ${res.counts.groups} guruh, ${res.counts.payments} to'lov)`,
+        "success"
+      );
+      await load(month);
+    } catch (err) {
+      notify(getApiErrorMessage(err, "CRM Google Sheets import xatosi."), "error");
+    } finally {
+      setCrmSyncing(false);
     }
   };
 
@@ -205,6 +234,97 @@ export const PaymentsPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Full Multi-Tab CRM Google Sheets Importer */}
+      <div className="bg-gradient-to-r from-indigo-50 via-white to-emerald-50 border border-indigo-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              To&apos;liq CRM Google Sheets Import (Barcha sahifalar birdaniga)
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              <code>Fanlar</code>, <code>Levellar</code>, <code>Oqituvchilar</code>,{" "}
+              <code>Oquvchilar</code>, <code>Guruhlar + Raspisaniya</code>, <code>GuruhOquvchi</code>,{" "}
+              <code>Davomat</code> va <code>Tolovlar</code> jadvalini 1 bosishda sinxronlaydi (takroriy
+              bosilganda dublikat yaratmaydi).
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={crmSyncing}
+            onClick={() => void handleFullCrmImport()}
+            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${crmSyncing ? "animate-spin" : ""}`} />
+            {crmSyncing ? "Import qilinmoqda..." : "CRM'dan hammasini import qilish"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="md:col-span-3">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              Google Sheets havolasi (Anyone with the link → Viewer)
+            </label>
+            <input
+              type="url"
+              placeholder="https://docs.google.com/spreadsheets/d/.../edit?usp=sharing"
+              value={settings.google_sheet_url ?? ""}
+              onChange={(e) => setSettings((prev) => ({ ...prev, google_sheet_url: e.target.value }))}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">
+              Yangi ustozlar uchun boshlang&apos;ich parol
+            </label>
+            <input
+              value={defaultTeacherPw}
+              onChange={(e) => setDefaultTeacherPw(e.target.value)}
+              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">
+              Yangi talabalar uchun boshlang&apos;ich parol
+            </label>
+            <input
+              value={defaultStudentPw}
+              onChange={(e) => setDefaultStudentPw(e.target.value)}
+              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-mono"
+            />
+          </div>
+          <div className="flex items-end gap-4 pb-1.5 text-xs text-slate-700">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={importAttendance}
+                onChange={(e) => setImportAttendance(e.target.checked)}
+              />
+              Davomatni import qilish
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={importPayments}
+                onChange={(e) => setImportPayments(e.target.checked)}
+              />
+              To&apos;lovlarni import qilish
+            </label>
+          </div>
+        </div>
+
+        {crmResult && (
+          <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 pt-2">
+            {Object.entries(crmResult).map(([k, v]) => (
+              <div key={k} className="bg-white border border-emerald-200 rounded-lg p-2 text-center">
+                <div className="text-sm font-bold text-emerald-700">{v}</div>
+                <div className="text-[10px] uppercase text-slate-500">{k}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Incoming Student Payment Receipts Queue */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">

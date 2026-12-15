@@ -29,6 +29,7 @@ from app.models.group import GroupEnrollment, StudyGroup
 from app.models.lesson import MediaAsset
 from app.models.payment import PaymentSubmission, StudentPayment
 from app.models.user import User
+from app.services.crm_import_service import fetch_google_sheet_xlsx, import_full_crm_workbook
 from app.services.payment_service import (
     current_billing_month,
     evaluate_student_group_access,
@@ -71,6 +72,14 @@ class AccessOverrideRequest(BaseModel):
 class GoogleSheetSyncRequest(BaseModel):
     sheet_url: str | None = None
     default_month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+
+
+class FullCrmSheetSyncRequest(BaseModel):
+    sheet_url: str | None = None
+    default_teacher_password: str = Field(default="Teacher123!", min_length=8, max_length=64)
+    default_student_password: str = Field(default="Student123!", min_length=8, max_length=64)
+    import_attendance: bool = True
+    import_payments: bool = True
 
 
 class ReviewReceiptRequest(BaseModel):
@@ -245,6 +254,40 @@ async def set_enrollment_access_override(
     enrollment.access_override = body.access_override
     await db.commit()
     return {"enrollment_id": enrollment.id, "access_override": enrollment.access_override}
+
+
+@router.post("/admin/payments/sync-crm-sheet")
+async def sync_full_crm_from_google_sheet(
+    body: FullCrmSheetSyncRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Imports all CRM tabs (Fanlar, Levellar, Oqituvchilar, Oquvchilar, Guruhlar, Raspisaniya, Davomat, Tolovlar)."""
+    settings = await get_or_create_payment_settings(db)
+    raw_url = (body.sheet_url or settings.google_sheet_url or "").strip()
+    try:
+        target_url = validate_http_url(raw_url, field_name="Google Sheet URL")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not target_url:
+        raise HTTPException(status_code=400, detail="Google Sheet URL kiritilmagan.")
+
+    settings.google_sheet_url = target_url
+    try:
+        xlsx_bytes = await fetch_google_sheet_xlsx(target_url)
+        return await import_full_crm_workbook(
+            db,
+            xlsx_bytes,
+            admin_id=actor.id,
+            default_teacher_password=body.default_teacher_password,
+            default_student_password=body.default_student_password,
+            import_attendance=body.import_attendance,
+            import_payments=body.import_payments,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"CRM Google Sheet import xatosi: {exc}") from exc
 
 
 @router.post("/admin/payments/sync-google-sheet")

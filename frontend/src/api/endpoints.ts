@@ -802,6 +802,21 @@ export const paymentsApi = {
     );
     return data;
   },
+  syncFullCrmSheet: async (payload: {
+    sheet_url?: string;
+    default_teacher_password?: string;
+    default_student_password?: string;
+    import_attendance?: boolean;
+    import_payments?: boolean;
+  }) => {
+    const { data } = await apiClient.post<{
+      status: string;
+      counts: Record<string, number>;
+      default_teacher_password: string;
+      default_student_password: string;
+    }>("/admin/payments/sync-crm-sheet", payload);
+    return data;
+  },
   importCsv: async (file: File, defaultMonth?: string) => {
     const form = new FormData();
     form.append("file", file);
