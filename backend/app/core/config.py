@@ -1,0 +1,42 @@
+from functools import lru_cache
+from typing import Literal
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    APP_NAME: str = "LMS Platform API"
+    API_V1_PREFIX: str = "/api/v1"
+    FRONTEND_ORIGINS: list[str] = ["http://localhost:5173"]
+
+    DATABASE_URL: str = "postgresql+asyncpg://lms:lms_secret@localhost:5432/lms_db"
+
+    JWT_SECRET_KEY: str = "CHANGE_ME_TO_A_64_CHAR_RANDOM_SECRET"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 14
+    PRESENTATION_TOKEN_EXPIRE_MINUTES: int = 15
+
+    STORAGE_BACKEND: Literal["local", "s3", "r2"] = "local"
+    LOCAL_STORAGE_ROOT: str = "./uploads"
+    S3_BUCKET: str = "lms-media"
+    S3_ENDPOINT_URL: str | None = None
+    S3_ACCESS_KEY_ID: str = ""
+    S3_SECRET_ACCESS_KEY: str = ""
+    S3_REGION: str = "auto"
+
+    MAX_DOCUMENT_BYTES: int = 25 * 1024 * 1024
+    MAX_HTML_BYTES: int = 15 * 1024 * 1024
+    MAX_VIDEO_BYTES: int = 500 * 1024 * 1024
+
+    HTML_PRESENTATION_ALLOW_HTTPS_ASSETS: bool = False
+
+    SEED_ADMIN_EMAIL: str = "admin@lms.com"
+    SEED_ADMIN_PASSWORD: str = "Admin12345!"
+    SEED_ADMIN_NAME: str = "Super Admin"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

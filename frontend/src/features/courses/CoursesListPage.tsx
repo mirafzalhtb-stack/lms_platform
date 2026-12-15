@@ -1,0 +1,564 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  ArrowDownAZ,
+  ArrowUpAZ,
+  BookOpen,
+  Calendar,
+  LayoutGrid,
+  List,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  User as UserIcon,
+  Users,
+  X,
+} from "lucide-react";
+import { getApiErrorMessage } from "../../api/client";
+import { coursesApi, type CourseDTO } from "../../api/endpoints";
+import { useAuth } from "../../app/AuthContext";
+import { useToast } from "../../components/ui/ToastContext";
+
+const ENGLISH_6_LEVELS = [
+  "Modul 1 — Beginner (A1)",
+  "Modul 2 — Elementary (A2)",
+  "Modul 3 — Pre-Intermediate (B1)",
+  "Modul 4 — Intermediate (B1+)",
+  "Modul 5 — Upper-Intermediate (B2)",
+  "Modul 6 — Advanced (C1)",
+];
+
+const COURSE_BADGE_COLORS = [
+  "bg-blue-100 text-blue-700 border-blue-200",
+  "bg-emerald-100 text-emerald-700 border-emerald-200",
+  "bg-violet-100 text-violet-700 border-violet-200",
+  "bg-amber-100 text-amber-700 border-amber-200",
+  "bg-rose-100 text-rose-700 border-rose-200",
+];
+
+export const CoursesListPage: React.FC = () => {
+  const { user } = useAuth();
+  const { notify } = useToast();
+  const navigate = useNavigate();
+  const isAdmin = user?.role === "super_admin";
+
+  const [courses, setCourses] = useState<CourseDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+  const [sortBy, setSortBy] = useState<"newest" | "az" | "za">("newest");
+
+  // Create Course Modal
+  const [showModal, setShowModal] = useState(false);
+  const [title, setTitle] = useState("");
+  const [code, setCode] = useState("");
+  const [description, setDescription] = useState("");
+  const [modulesText, setModulesText] = useState(ENGLISH_6_LEVELS.join("\n"));
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const data = await coursesApi.listCourses();
+      setCourses(data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const filtered = useMemo(() => {
+    let list = [...courses];
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      list = list.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          c.code.toLowerCase().includes(q) ||
+          c.teachers.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    if (statusFilter === "active") list = list.filter((c) => c.is_active);
+    if (statusFilter === "inactive") list = list.filter((c) => !c.is_active);
+
+    if (sortBy === "az") list.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sortBy === "za") list.sort((a, b) => b.title.localeCompare(a.title));
+    else list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    return list;
+  }, [courses, search, statusFilter, sortBy]);
+
+  const activeCount = courses.filter((c) => c.is_active).length;
+  const inactiveCount = courses.length - activeCount;
+
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const initial_modules = modulesText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const created = await coursesApi.createCourse({
+        title: title.trim(),
+        code: code.trim(),
+        description: description.trim() || undefined,
+        initial_modules,
+      });
+      setShowModal(false);
+      setTitle("");
+      setCode("");
+      setDescription("");
+      notify("Yangi kurs va modullari yaratildi.", "success");
+      await load();
+      navigate(`/courses/${created.id}`);
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Kurs yaratib bo'lmadi."), "error");
+    }
+  };
+
+  const handleDelete = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    if (!window.confirm("Ushbu kursni va uning modullarini o'chirmoqchimisiz?")) return;
+    try {
+      await coursesApi.deleteCourse(id);
+      notify("Kurs o'chirildi.", "success");
+      await load();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "O'chirib bo'lmadi."), "error");
+    }
+  };
+
+  return (
+    <div className="max-w-[1440px] mx-auto space-y-5">
+      {/* Header Row with Status Dots */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">Kurslar</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            O&apos;quv kurslari, level modullari va umumiy darsliklarni boshqarish
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            Tasdiqlangan: <strong className="text-slate-900">{activeCount}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-rose-500" />
+            Arxiv: <strong className="text-slate-900">{inactiveCount}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-blue-500" />
+            Jami: <strong className="text-slate-900">{courses.length}</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Filter & Controls Card */}
+      <div className="bg-white border border-slate-200/90 rounded-xl p-4 space-y-3 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center flex-1 min-w-[260px] max-w-md">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Kurslar bo'yicha qidirish..."
+              className="flex-1 px-3.5 py-2 text-xs border border-slate-200 rounded-l-lg focus:outline-none focus:border-blue-500"
+            />
+            <button
+              type="button"
+              className="px-3 py-2 bg-blue-600 text-white rounded-r-lg hover:bg-blue-700 cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Yangilash
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowModal(true)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Yangi kurs
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400 mr-1">Holat:</span>
+            {(
+              [
+                ["all", "Jami"],
+                ["active", "Tasdiqlangan"],
+                ["inactive", "Arxiv"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setStatusFilter(k)}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                  statusFilter === k
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setViewMode("table")}
+                className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                  viewMode === "table" ? "bg-white text-blue-700 shadow-2xs font-medium" : "text-slate-500"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" /> Jadval
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("cards")}
+                className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                  viewMode === "cards" ? "bg-white text-blue-700 shadow-2xs font-medium" : "text-slate-500"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" /> Kartalar
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1 text-slate-500">
+              <button
+                type="button"
+                onClick={() => setSortBy("az")}
+                className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                  sortBy === "az" ? "bg-blue-50 text-blue-700 font-medium" : "hover:bg-slate-100"
+                }`}
+              >
+                <ArrowDownAZ className="w-3.5 h-3.5" /> A–Z
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortBy("za")}
+                className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                  sortBy === "za" ? "bg-blue-50 text-blue-700 font-medium" : "hover:bg-slate-100"
+                }`}
+              >
+                <ArrowUpAZ className="w-3.5 h-3.5" /> Z–A
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortBy("newest")}
+                className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                  sortBy === "newest" ? "bg-blue-50 text-blue-700 font-medium" : "hover:bg-slate-100"
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" /> Eng yangi
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Table or Cards View */}
+      {viewMode === "table" ? (
+        <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3.5 w-12">№</th>
+                  <th className="px-4 py-3.5">Kurs</th>
+                  <th className="px-4 py-3.5">Mas&apos;ullar</th>
+                  <th className="px-4 py-3.5">O&apos;quvchilar</th>
+                  <th className="px-4 py-3.5">Sana</th>
+                  <th className="px-4 py-3.5">Yaratilgan FIO</th>
+                  <th className="px-4 py-3.5">Holat</th>
+                  <th className="px-4 py-3.5 text-right">Amallar</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.map((c, idx) => {
+                  const badgeStyle = COURSE_BADGE_COLORS[idx % COURSE_BADGE_COLORS.length];
+                  return (
+                    <tr
+                      key={c.id}
+                      onClick={() => navigate(`/courses/${c.id}`)}
+                      className="hover:bg-blue-50/40 transition cursor-pointer"
+                    >
+                      <td className="px-4 py-4 font-medium text-slate-500">{idx + 1}</td>
+                      <td className="px-4 py-4">
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs shrink-0 ${badgeStyle}`}
+                          >
+                            {c.code.slice(0, 4)}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-sm text-slate-900 hover:text-blue-700">
+                              {c.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                              <span>Modullar: {c.total_modules}</span>
+                              <span>•</span>
+                              <span>Darslar: {c.total_lessons}</span>
+                              <span>•</span>
+                              <span>Materiallar: {c.total_materials}</span>
+                              <span>•</span>
+                              <span className="text-blue-600 font-medium">Guruhlar: {c.total_groups}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4">
+                        <div className="flex flex-wrap gap-1.5">
+                          {c.teachers.slice(0, 2).map((t) => (
+                            <span
+                              key={t}
+                              className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                          {c.teachers.length > 2 && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px]">
+                              +{c.teachers.length - 2}
+                            </span>
+                          )}
+                          {c.teachers.length === 0 && (
+                            <span className="text-slate-400 text-[11px]">Biriktirilmagan</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-4">
+                        <span className="inline-flex items-center gap-1.5 text-violet-700 font-semibold">
+                          <Users className="w-4 h-4 text-violet-500" />
+                          {c.total_students}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 text-slate-600 whitespace-nowrap">
+                        {new Date(c.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-4 text-slate-600">
+                        <span className="inline-flex items-center gap-1.5">
+                          <UserIcon className="w-3.5 h-3.5 text-slate-400" />
+                          {c.created_by_name || "Super Admin"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                            c.is_active
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {c.is_active ? "Tasdiqlangan" : "Arxiv"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/courses/${c.id}`);
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium cursor-pointer"
+                          >
+                            Ochish
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={(e) => void handleDelete(e, c.id)}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="O'chirish"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!loading && filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-12 text-center text-slate-400">
+                      Hech qanday kurs topilmadi.{" "}
+                      {isAdmin && "Yuqoridagi '+ Yangi kurs' tugmasi orqali kurs yarating."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
+            <span>
+              Ko&apos;rsatilmoqda: {filtered.length} / {courses.length}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filtered.map((c, idx) => {
+            const badgeStyle = COURSE_BADGE_COLORS[idx % COURSE_BADGE_COLORS.length];
+            return (
+              <div
+                key={c.id}
+                onClick={() => navigate(`/courses/${c.id}`)}
+                className="bg-white border border-slate-200 hover:border-blue-400 rounded-xl p-5 cursor-pointer transition space-y-4 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-11 h-11 rounded-xl border flex items-center justify-center font-bold text-xs ${badgeStyle}`}
+                    >
+                      {c.code.slice(0, 4)}
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-sm text-slate-900">{c.title}</h3>
+                      <p className="text-xs text-slate-500">
+                        {c.total_modules} ta modul • {c.total_lessons} ta dars
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                    Tasdiqlangan
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {c.modules.slice(0, 6).map((m, i) => (
+                    <span
+                      key={m.id}
+                      className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700"
+                    >
+                      {i + 1}. {m.title}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <span className="inline-flex items-center gap-1 text-violet-700 font-semibold">
+                    <Users className="w-3.5 h-3.5" /> {c.total_students} o&apos;quvchi
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-blue-600 font-medium">
+                    <BookOpen className="w-3.5 h-3.5" /> {c.total_groups} guruh
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create Course Modal */}
+      {showModal && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="font-semibold text-slate-900">Yangi kurs yaratish</h2>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCourse} className="p-6 space-y-4">
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTitle("General English (6 Levels)");
+                    setCode("ENG");
+                    setDescription("Beginner A1 dan Advanced C1 gacha 6 modulli umumiy ingliz tili kursi");
+                    setModulesText(ENGLISH_6_LEVELS.join("\n"));
+                  }}
+                  className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> English 6-Level shablonini to&apos;ldirish
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <input
+                  required
+                  placeholder="Kurs nomi (masalan: General English)"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="col-span-2 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+                <input
+                  required
+                  placeholder="Kod (ENG)"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className="px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase"
+                />
+              </div>
+
+              <textarea
+                rows={2}
+                placeholder="Kurs ta'rifi..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Modullar / Levellar (har bir qator — bitta modul)
+                </label>
+                <textarea
+                  rows={6}
+                  value={modulesText}
+                  onChange={(e) => setModulesText(e.target.value)}
+                  className="w-full p-2.5 border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 text-sm text-slate-600 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium cursor-pointer"
+                >
+                  Yaratish
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

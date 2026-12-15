@@ -1,0 +1,714 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.core.permissions import (
+    ensure_group_access,
+    ensure_group_feature_enabled,
+    get_current_user,
+    require_roles,
+)
+from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
+from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
+from app.models.enums import (
+    AssignmentType,
+    IeltsQuestionType,
+    MaterialType,
+    PythonRuntime,
+    SubmissionStatus,
+    UserRole,
+)
+from app.models.lesson import MediaAsset
+from app.models.submission import (
+    IeltsAnswer,
+    PythonSubmission,
+    Submission,
+    SubmissionComment,
+    SubmissionFile,
+)
+from app.models.user import User
+
+router = APIRouter(tags=["Assignments & Submissions"])
+
+OBJECTIVE_IELTS_TYPES = {
+    IeltsQuestionType.MULTIPLE_CHOICE,
+    IeltsQuestionType.TRUE_FALSE_NOT_GIVEN,
+    IeltsQuestionType.YES_NO_NOT_GIVEN,
+    IeltsQuestionType.MATCHING_HEADINGS,
+    IeltsQuestionType.GAP_FILL,
+    IeltsQuestionType.SUMMARY_COMPLETION,
+}
+
+
+class PythonConfigInput(BaseModel):
+    starter_code: str = ""
+    reference_solution: str | None = None
+    time_limit_ms: int = 5000
+    test_cases: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class IeltsQuestionInput(BaseModel):
+    question_type: IeltsQuestionType
+    prompt: str
+    options_json: dict[str, Any] = Field(default_factory=dict)
+    correct_answer_json: dict[str, Any] | None = None
+    points: Decimal = Decimal("1.00")
+
+
+class IeltsSectionInput(BaseModel):
+    title: str
+    instructions: str | None = None
+    passage_text: str | None = None
+    questions: list[IeltsQuestionInput] = Field(default_factory=list)
+
+
+class CreateAssignmentRequest(BaseModel):
+    title: str
+    instructions: str | None = None
+    lesson_id: uuid.UUID | None = None
+    assignment_type: AssignmentType
+    max_score: Decimal = Decimal("100.00")
+    due_at: datetime | None = None
+    settings_json: dict[str, Any] = Field(default_factory=dict)
+    python_config: PythonConfigInput | None = None
+    ielts_sections: list[IeltsSectionInput] = Field(default_factory=list)
+
+
+class UpdateAssignmentRequest(BaseModel):
+    title: str | None = None
+    instructions: str | None = None
+    max_score: Decimal | None = None
+    due_at: datetime | None = None
+    is_published: bool | None = None
+    settings_json: dict[str, Any] | None = None
+    python_config: PythonConfigInput | None = None
+    ielts_sections: list[IeltsSectionInput] | None = None
+
+
+class SubmitPythonRequest(BaseModel):
+    source_code: str
+    stdout: str | None = None
+    stderr: str | None = None
+    exit_code: int | None = None
+    execution_runtime: PythonRuntime = PythonRuntime.PYODIDE
+    execution_time_ms: int | None = None
+    test_results_json: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class IeltsAnswerItem(BaseModel):
+    question_id: uuid.UUID
+    answer_json: dict[str, Any]
+
+
+class SubmitIeltsRequest(BaseModel):
+    answers: list[IeltsAnswerItem]
+
+
+class GradeSubmissionRequest(BaseModel):
+    score: Decimal
+    teacher_feedback: str | None = None
+
+
+class CommentCreateRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=2000)
+
+
+@router.get("/groups/{group_id}/assignments")
+async def list_group_assignments(
+    group_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await ensure_group_access(db, current_user, group_id)
+    stmt = select(Assignment).where(Assignment.group_id == group_id).order_by(Assignment.created_at.desc())
+    if current_user.role == UserRole.STUDENT:
+        stmt = stmt.where(Assignment.is_published.is_(True))
+    rows = (await db.scalars(stmt)).all()
+    return [
+        {
+            "id": a.id,
+            "title": a.title,
+            "assignment_type": a.assignment_type,
+            "max_score": a.max_score,
+            "due_at": a.due_at,
+            "lesson_id": a.lesson_id,
+        }
+        for a in rows
+    ]
+
+
+@router.post("/groups/{group_id}/assignments", status_code=status.HTTP_201_CREATED)
+async def create_assignment(
+    group_id: uuid.UUID,
+    body: CreateAssignmentRequest,
+    current_user: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    await ensure_group_access(db, current_user, group_id, require_teach_access=True)
+
+    if body.assignment_type == AssignmentType.PYTHON:
+        await ensure_group_feature_enabled(db, current_user, group_id, "python_compiler_enabled")
+    elif body.assignment_type == AssignmentType.IELTS:
+        await ensure_group_feature_enabled(db, current_user, group_id, "ielts_module_enabled")
+
+    assignment = Assignment(
+        group_id=group_id,
+        lesson_id=body.lesson_id,
+        created_by_id=current_user.id,
+        title=body.title,
+        instructions=body.instructions,
+        assignment_type=body.assignment_type,
+        max_score=body.max_score,
+        due_at=body.due_at,
+        settings_json=body.settings_json,
+    )
+    db.add(assignment)
+    await db.flush()
+
+    if body.assignment_type == AssignmentType.PYTHON and body.python_config:
+        db.add(PythonTaskConfig(assignment_id=assignment.id, **body.python_config.model_dump()))
+
+    if body.assignment_type == AssignmentType.IELTS:
+        for s_idx, sec in enumerate(body.ielts_sections):
+            section = IeltsSection(
+                assignment_id=assignment.id,
+                title=sec.title,
+                instructions=sec.instructions,
+                passage_text=sec.passage_text,
+                order_index=s_idx,
+            )
+            db.add(section)
+            await db.flush()
+            for q_idx, q in enumerate(sec.questions):
+                db.add(IeltsQuestion(section_id=section.id, order_index=q_idx, **q.model_dump()))
+
+    await db.commit()
+    return {"id": assignment.id, "assignment_type": assignment.assignment_type}
+
+
+@router.get("/assignments/{assignment_id}")
+async def get_assignment_detail(
+    assignment_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(Assignment)
+        .options(
+            selectinload(Assignment.python_config),
+            selectinload(Assignment.ielts_sections).selectinload(IeltsSection.questions),
+        )
+        .where(Assignment.id == assignment_id)
+    )
+    assignment = await db.scalar(stmt)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+
+    await ensure_group_access(db, current_user, assignment.group_id)
+    is_student = current_user.role == UserRole.STUDENT
+
+    python_payload = None
+    if assignment.python_config:
+        visible_tests = [
+            tc for tc in assignment.python_config.test_cases
+            if not (is_student and tc.get("is_hidden"))
+        ]
+        python_payload = {
+            "starter_code": assignment.python_config.starter_code,
+            "time_limit_ms": assignment.python_config.time_limit_ms,
+            "test_cases": visible_tests,
+            **({} if is_student else {"reference_solution": assignment.python_config.reference_solution}),
+        }
+
+    ielts_payload = [
+        {
+            "id": sec.id,
+            "title": sec.title,
+            "instructions": sec.instructions,
+            "passage_text": sec.passage_text,
+            "questions": [
+                {
+                    "id": q.id,
+                    "question_type": q.question_type,
+                    "prompt": q.prompt,
+                    "options_json": q.options_json,
+                    "points": q.points,
+                    **({} if is_student else {"correct_answer_json": q.correct_answer_json}),
+                }
+                for q in sec.questions
+            ],
+        }
+        for sec in assignment.ielts_sections
+    ]
+
+    return {
+        "id": assignment.id,
+        "title": assignment.title,
+        "instructions": assignment.instructions,
+        "assignment_type": assignment.assignment_type,
+        "max_score": assignment.max_score,
+        "due_at": assignment.due_at,
+        "settings_json": assignment.settings_json,
+        "python_config": python_payload,
+        "ielts_sections": ielts_payload,
+    }
+
+
+@router.put("/assignments/{assignment_id}")
+async def update_assignment(
+    assignment_id: uuid.UUID,
+    body: UpdateAssignmentRequest,
+    current_user: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(Assignment)
+        .options(
+            selectinload(Assignment.python_config),
+            selectinload(Assignment.ielts_sections).selectinload(IeltsSection.questions),
+        )
+        .where(Assignment.id == assignment_id)
+    )
+    assignment = await db.scalar(stmt)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, current_user, assignment.group_id, require_teach_access=True)
+
+    if body.title is not None:
+        assignment.title = body.title
+    if body.instructions is not None:
+        assignment.instructions = body.instructions
+    if body.max_score is not None:
+        assignment.max_score = body.max_score
+    if "due_at" in body.model_fields_set:
+        assignment.due_at = body.due_at
+    if body.is_published is not None:
+        assignment.is_published = body.is_published
+    if body.settings_json is not None:
+        assignment.settings_json = body.settings_json
+
+    if assignment.assignment_type == AssignmentType.PYTHON and body.python_config is not None:
+        if assignment.python_config:
+            assignment.python_config.starter_code = body.python_config.starter_code
+            assignment.python_config.reference_solution = body.python_config.reference_solution
+            assignment.python_config.time_limit_ms = body.python_config.time_limit_ms
+            assignment.python_config.test_cases = body.python_config.test_cases
+        else:
+            db.add(PythonTaskConfig(assignment_id=assignment.id, **body.python_config.model_dump()))
+
+    if assignment.assignment_type == AssignmentType.IELTS and body.ielts_sections is not None:
+        for old_sec in list(assignment.ielts_sections):
+            await db.delete(old_sec)
+        await db.flush()
+        for s_idx, sec in enumerate(body.ielts_sections):
+            section = IeltsSection(
+                assignment_id=assignment.id,
+                title=sec.title,
+                instructions=sec.instructions,
+                passage_text=sec.passage_text,
+                order_index=s_idx,
+            )
+            db.add(section)
+            await db.flush()
+            for q_idx, q in enumerate(sec.questions):
+                db.add(IeltsQuestion(section_id=section.id, order_index=q_idx, **q.model_dump()))
+
+    await db.commit()
+    return {"id": assignment.id, "title": assignment.title}
+
+
+@router.delete("/assignments/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_assignment(
+    assignment_id: uuid.UUID,
+    current_user: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, current_user, assignment.group_id, require_teach_access=True)
+    await db.delete(assignment)
+    await db.commit()
+
+
+@router.get("/assignments/{assignment_id}/my-submission")
+async def get_my_submission(
+    assignment_id: uuid.UUID,
+    student: User = Depends(require_roles(UserRole.STUDENT)),
+    db: AsyncSession = Depends(get_db),
+):
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, student, assignment.group_id)
+
+    stmt = (
+        select(Submission)
+        .options(
+            selectinload(Submission.python_submission),
+            selectinload(Submission.ielts_answers),
+            selectinload(Submission.files).selectinload(SubmissionFile.media_asset),
+            selectinload(Submission.comments),
+        )
+        .where(Submission.assignment_id == assignment_id, Submission.student_id == student.id)
+        .order_by(Submission.attempt_number.desc())
+        .limit(1)
+    )
+    sub = await db.scalar(stmt)
+    if not sub:
+        return None
+
+    return {
+        "id": sub.id,
+        "attempt_number": sub.attempt_number,
+        "status": sub.status,
+        "submitted_at": sub.submitted_at,
+        "score": sub.score,
+        "teacher_feedback": sub.teacher_feedback,
+        "graded_at": sub.graded_at,
+        "python_submission": (
+            {
+                "source_code": sub.python_submission.source_code,
+                "stdout": sub.python_submission.stdout,
+                "stderr": sub.python_submission.stderr,
+                "execution_runtime": sub.python_submission.execution_runtime,
+                "test_results_json": sub.python_submission.test_results_json,
+            }
+            if sub.python_submission
+            else None
+        ),
+        "ielts_answers": [
+            {
+                "question_id": a.question_id,
+                "answer_json": a.answer_json,
+                "word_count": a.word_count,
+                "is_correct": a.is_correct,
+                "awarded_points": a.awarded_points,
+                "teacher_note": a.teacher_note,
+            }
+            for a in sub.ielts_answers
+        ],
+        "files": [
+            {"id": f.id, "filename": f.media_asset.original_filename, "size_bytes": f.media_asset.size_bytes}
+            for f in sub.files
+        ],
+        "comments": [
+            {"id": c.id, "author_id": c.author_id, "body": c.body, "created_at": c.created_at}
+            for c in sub.comments
+        ],
+    }
+
+
+@router.post("/assignments/{assignment_id}/submit/files", status_code=status.HTTP_201_CREATED)
+async def submit_file_assignment(
+    assignment_id: uuid.UUID,
+    files: list[UploadFile] = File(...),
+    student: User = Depends(require_roles(UserRole.STUDENT)),
+    db: AsyncSession = Depends(get_db),
+):
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment or assignment.assignment_type != AssignmentType.FILE_UPLOAD:
+        raise HTTPException(status_code=404, detail="File upload assignment not found")
+    await ensure_group_access(db, student, assignment.group_id)
+
+    next_attempt = (
+        await db.scalar(
+            select(Submission.attempt_number)
+            .where(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+            .order_by(Submission.attempt_number.desc())
+            .limit(1)
+        )
+        or 0
+    ) + 1
+    sub = Submission(
+        assignment_id=assignment.id,
+        student_id=student.id,
+        attempt_number=next_attempt,
+        status=SubmissionStatus.SUBMITTED,
+        submitted_at=datetime.now(timezone.utc),
+    )
+    db.add(sub)
+    await db.flush()
+
+    storage = get_storage_provider()
+    allowed = {MaterialType.PDF, MaterialType.DOCX, MaterialType.IMAGE}
+    for file in files:
+        data, _, ext, mime_type, sha256 = await validate_and_read_upload(file, allowed_types=allowed)
+        key = build_storage_key(f"submissions/{assignment.id}/{student.id}", ext)
+        await storage.save(key, data, mime_type)
+        asset = MediaAsset(
+            uploaded_by_id=student.id,
+            storage_backend=storage.backend,
+            storage_key=key,
+            original_filename=file.filename or f"homework{ext}",
+            mime_type=mime_type,
+            file_extension=ext,
+            size_bytes=len(data),
+            sha256_checksum=sha256,
+        )
+        db.add(asset)
+        await db.flush()
+        db.add(SubmissionFile(submission_id=sub.id, media_asset_id=asset.id))
+
+    await db.commit()
+    return {"submission_id": sub.id, "status": sub.status, "file_count": len(files)}
+
+
+@router.post("/assignments/{assignment_id}/submit/python", status_code=status.HTTP_201_CREATED)
+async def submit_python_assignment(
+    assignment_id: uuid.UUID,
+    body: SubmitPythonRequest,
+    student: User = Depends(require_roles(UserRole.STUDENT)),
+    db: AsyncSession = Depends(get_db),
+):
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment or assignment.assignment_type != AssignmentType.PYTHON:
+        raise HTTPException(status_code=404, detail="Python assignment not found")
+    await ensure_group_access(db, student, assignment.group_id)
+
+    next_attempt = (
+        await db.scalar(
+            select(Submission.attempt_number)
+            .where(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+            .order_by(Submission.attempt_number.desc())
+            .limit(1)
+        )
+        or 0
+    ) + 1
+    sub = Submission(
+        assignment_id=assignment.id,
+        student_id=student.id,
+        attempt_number=next_attempt,
+        status=SubmissionStatus.SUBMITTED,
+        submitted_at=datetime.now(timezone.utc),
+    )
+    db.add(sub)
+    await db.flush()
+    db.add(PythonSubmission(submission_id=sub.id, **body.model_dump()))
+    await db.commit()
+    return {"submission_id": sub.id, "status": sub.status}
+
+
+@router.post("/assignments/{assignment_id}/submit/ielts", status_code=status.HTTP_201_CREATED)
+async def submit_ielts_assignment(
+    assignment_id: uuid.UUID,
+    body: SubmitIeltsRequest,
+    student: User = Depends(require_roles(UserRole.STUDENT)),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(Assignment)
+        .options(selectinload(Assignment.ielts_sections).selectinload(IeltsSection.questions))
+        .where(Assignment.id == assignment_id)
+    )
+    assignment = await db.scalar(stmt)
+    if not assignment or assignment.assignment_type != AssignmentType.IELTS:
+        raise HTTPException(status_code=404, detail="IELTS assignment not found")
+    await ensure_group_access(db, student, assignment.group_id)
+
+    question_map = {q.id: q for sec in assignment.ielts_sections for q in sec.questions}
+
+    next_attempt = (
+        await db.scalar(
+            select(Submission.attempt_number)
+            .where(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+            .order_by(Submission.attempt_number.desc())
+            .limit(1)
+        )
+        or 0
+    ) + 1
+    sub = Submission(
+        assignment_id=assignment.id,
+        student_id=student.id,
+        attempt_number=next_attempt,
+        status=SubmissionStatus.SUBMITTED,
+        submitted_at=datetime.now(timezone.utc),
+    )
+    db.add(sub)
+    await db.flush()
+
+    for item in body.answers:
+        q = question_map.get(item.question_id)
+        if not q:
+            raise HTTPException(status_code=400, detail=f"Unknown question_id: {item.question_id}")
+
+        word_count = None
+        is_correct = None
+        awarded_points = None
+
+        if q.question_type in {IeltsQuestionType.WRITING_TASK_1, IeltsQuestionType.WRITING_TASK_2}:
+            essay = str(item.answer_json.get("text", "")).strip()
+            word_count = len(essay.split()) if essay else 0
+        elif q.question_type in OBJECTIVE_IELTS_TYPES and q.correct_answer_json is not None:
+            is_correct = item.answer_json == q.correct_answer_json
+            awarded_points = q.points if is_correct else Decimal("0.00")
+
+        db.add(
+            IeltsAnswer(
+                submission_id=sub.id,
+                question_id=q.id,
+                answer_json=item.answer_json,
+                word_count=word_count,
+                is_correct=is_correct,
+                awarded_points=awarded_points,
+            )
+        )
+
+    await db.commit()
+    return {"submission_id": sub.id, "status": sub.status}
+
+
+@router.get("/assignments/{assignment_id}/submissions")
+async def list_assignment_submissions(
+    assignment_id: uuid.UUID,
+    teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, teacher, assignment.group_id, require_teach_access=True)
+
+    stmt = (
+        select(Submission)
+        .options(
+            selectinload(Submission.python_submission),
+            selectinload(Submission.ielts_answers),
+            selectinload(Submission.files).selectinload(SubmissionFile.media_asset),
+            selectinload(Submission.comments),
+        )
+        .where(Submission.assignment_id == assignment_id)
+        .order_by(Submission.submitted_at.desc().nullslast())
+    )
+    subs = (await db.scalars(stmt)).all()
+    return [
+        {
+            "id": s.id,
+            "student_id": s.student_id,
+            "status": s.status,
+            "submitted_at": s.submitted_at,
+            "score": s.score,
+            "teacher_feedback": s.teacher_feedback,
+            "python_submission": (
+                {
+                    "source_code": s.python_submission.source_code,
+                    "stdout": s.python_submission.stdout,
+                    "stderr": s.python_submission.stderr,
+                    "execution_runtime": s.python_submission.execution_runtime,
+                }
+                if s.python_submission
+                else None
+            ),
+            "ielts_answers": [
+                {
+                    "question_id": a.question_id,
+                    "answer_json": a.answer_json,
+                    "word_count": a.word_count,
+                    "is_correct": a.is_correct,
+                    "awarded_points": a.awarded_points,
+                }
+                for a in s.ielts_answers
+            ],
+            "files": [
+                {"id": f.id, "filename": f.media_asset.original_filename, "size_bytes": f.media_asset.size_bytes}
+                for f in s.files
+            ],
+            "comments": [
+                {"id": c.id, "author_id": c.author_id, "body": c.body, "created_at": c.created_at}
+                for c in s.comments
+            ],
+        }
+        for s in subs
+    ]
+
+
+@router.get("/submission-files/{file_id}/content")
+async def download_submission_file(
+    file_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(SubmissionFile)
+        .options(
+            selectinload(SubmissionFile.media_asset),
+            selectinload(SubmissionFile.submission).selectinload(Submission.assignment),
+        )
+        .where(SubmissionFile.id == file_id)
+    )
+    sf = await db.scalar(stmt)
+    if not sf or not sf.media_asset:
+        raise HTTPException(status_code=404, detail="Submission file not found")
+
+    if current_user.role == UserRole.STUDENT and sf.submission.student_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Cannot access another student's file")
+    await ensure_group_access(db, current_user, sf.submission.assignment.group_id)
+
+    storage = get_storage_provider()
+    content = await storage.read(sf.media_asset.storage_key)
+    return Response(
+        content=content,
+        media_type=sf.media_asset.mime_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{sf.media_asset.original_filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.patch("/submissions/{submission_id}/grade")
+async def grade_submission(
+    submission_id: uuid.UUID,
+    body: GradeSubmissionRequest,
+    teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(Submission)
+        .options(selectinload(Submission.assignment))
+        .where(Submission.id == submission_id)
+    )
+    sub = await db.scalar(stmt)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    await ensure_group_access(db, teacher, sub.assignment.group_id, require_teach_access=True)
+
+    sub.score = body.score
+    sub.teacher_feedback = body.teacher_feedback
+    sub.status = SubmissionStatus.GRADED
+    sub.graded_by_id = teacher.id
+    sub.graded_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"submission_id": sub.id, "score": sub.score, "status": sub.status}
+
+
+@router.post("/submissions/{submission_id}/comments", status_code=status.HTTP_201_CREATED)
+async def add_submission_comment(
+    submission_id: uuid.UUID,
+    body: CommentCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(Submission).options(selectinload(Submission.assignment)).where(Submission.id == submission_id)
+    sub = await db.scalar(stmt)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Submission not found")
+
+    if current_user.role == UserRole.STUDENT and sub.student_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Cannot comment on another student's submission")
+    await ensure_group_access(db, current_user, sub.assignment.group_id)
+
+    comment = SubmissionComment(submission_id=sub.id, author_id=current_user.id, body=body.body)
+    db.add(comment)
+    await db.commit()
+    return {"id": comment.id, "body": comment.body, "created_at": comment.created_at}

@@ -1,0 +1,551 @@
+from __future__ import annotations
+
+import secrets
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.core.permissions import get_current_user, require_roles
+from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
+from app.models.enums import (
+    AccessOverride,
+    EnrollmentStatus,
+    MaterialType,
+    PaymentSource,
+    PaymentStatus,
+    ReceiptReviewStatus,
+    UserRole,
+)
+from app.models.group import GroupEnrollment, StudyGroup
+from app.models.lesson import MediaAsset
+from app.models.payment import PaymentSubmission, StudentPayment
+from app.models.user import User
+from app.services.payment_service import (
+    current_billing_month,
+    evaluate_student_group_access,
+    fetch_google_sheet_csv,
+    get_or_create_payment_settings,
+    parse_payment_status_cell,
+    sync_payments_from_csv,
+)
+
+router = APIRouter(tags=["Payments, Receipts & Blocking"])
+
+
+class PaymentSettingsUpdate(BaseModel):
+    default_due_day: int = Field(ge=1, le=28, default=15)
+    auto_block_enabled: bool = True
+    google_sheet_url: str | None = None
+    email_column: str = "email"
+    status_column: str = "status"
+    month_column: str = "month"
+    amount_column: str = "amount"
+    group_code_column: str = "group_code"
+    payment_instructions: str | None = None
+    payment_link: str | None = None
+    webhook_secret: str | None = None
+
+
+class UpsertPaymentRequest(BaseModel):
+    student_id: uuid.UUID
+    group_id: uuid.UUID | None = None
+    billing_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    status: PaymentStatus
+    amount_paid: Decimal | None = None
+    notes: str | None = None
+
+
+class AccessOverrideRequest(BaseModel):
+    access_override: AccessOverride
+
+
+class GoogleSheetSyncRequest(BaseModel):
+    sheet_url: str | None = None
+    default_month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+
+
+class ReviewReceiptRequest(BaseModel):
+    action: Literal["approve", "reject"]
+    review_note: str | None = None
+
+
+class PaymentWebhookRequest(BaseModel):
+    student_email: str
+    group_code: str | None = None
+    billing_month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    amount: Decimal | None = None
+    status: str = "paid"
+    reference_id: str | None = None
+
+
+# -------------------- ADMIN & SUPER ADMIN ENDPOINTS --------------------
+
+@router.get(
+    "/admin/payments/settings",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
+)
+async def get_payment_settings(db: AsyncSession = Depends(get_db)):
+    s = await get_or_create_payment_settings(db)
+    if not s.webhook_secret:
+        s.webhook_secret = secrets.token_urlsafe(24)
+        await db.commit()
+    return {
+        "default_due_day": s.default_due_day,
+        "auto_block_enabled": s.auto_block_enabled,
+        "google_sheet_url": s.google_sheet_url,
+        "email_column": s.email_column,
+        "status_column": s.status_column,
+        "month_column": s.month_column,
+        "amount_column": s.amount_column,
+        "group_code_column": s.group_code_column,
+        "payment_instructions": s.payment_instructions,
+        "payment_link": s.payment_link,
+        "webhook_secret": s.webhook_secret,
+        "last_synced_at": s.last_synced_at,
+        "last_sync_summary": s.last_sync_summary,
+    }
+
+
+@router.put(
+    "/admin/payments/settings",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
+)
+async def update_payment_settings(
+    body: PaymentSettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    s = await get_or_create_payment_settings(db)
+    for field, value in body.model_dump().items():
+        if field == "webhook_secret" and not value:
+            continue
+        setattr(s, field, value)
+    await db.commit()
+    return {"status": "updated", **body.model_dump()}
+
+
+@router.get(
+    "/admin/payments/overview",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
+)
+async def payments_overview(
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    db: AsyncSession = Depends(get_db),
+):
+    billing_month = month or current_billing_month()
+    stmt = (
+        select(GroupEnrollment)
+        .options(selectinload(GroupEnrollment.student), selectinload(GroupEnrollment.group))
+        .where(GroupEnrollment.status == EnrollmentStatus.ACTIVE)
+        .order_by(GroupEnrollment.enrolled_at.desc())
+    )
+    enrollments = (await db.scalars(stmt)).all()
+
+    payments = (
+        await db.scalars(select(StudentPayment).where(StudentPayment.billing_month == billing_month))
+    ).all()
+
+    results = []
+    for en in enrollments:
+        matched = next(
+            (p for p in payments if p.student_id == en.student_id and p.group_id == en.group_id),
+            None,
+        ) or next(
+            (p for p in payments if p.student_id == en.student_id and p.group_id is None),
+            None,
+        )
+        live_access = await evaluate_student_group_access(db, en.student_id, en.group_id)
+        results.append({
+            "enrollment_id": en.id,
+            "student_id": en.student_id,
+            "student_name": en.student.full_name,
+            "student_email": en.student.email,
+            "group_id": en.group_id,
+            "group_name": en.group.name,
+            "group_code": en.group.code,
+            "billing_month": billing_month,
+            "payment_status": matched.status.value if matched else PaymentStatus.UNPAID.value,
+            "amount_paid": matched.amount_paid if matched else None,
+            "source": matched.source.value if matched else None,
+            "paid_at": matched.paid_at if matched else None,
+            "access_override": en.access_override.value,
+            "is_currently_blocked": live_access.is_blocked,
+        })
+
+    return {"billing_month": billing_month, "items": results}
+
+
+@router.put("/admin/payments/record")
+async def upsert_student_payment(
+    body: UpsertPaymentRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(StudentPayment).where(
+        StudentPayment.student_id == body.student_id,
+        StudentPayment.billing_month == body.billing_month,
+        StudentPayment.group_id == body.group_id
+        if body.group_id
+        else StudentPayment.group_id.is_(None),
+    )
+    record = await db.scalar(stmt)
+    if not record:
+        record = StudentPayment(
+            student_id=body.student_id,
+            group_id=body.group_id,
+            billing_month=body.billing_month,
+        )
+        db.add(record)
+
+    record.status = body.status
+    record.amount_paid = body.amount_paid
+    record.notes = body.notes
+    record.source = PaymentSource.MANUAL
+    record.updated_by_id = actor.id
+    if body.status == PaymentStatus.PAID:
+        record.paid_at = datetime.now(timezone.utc)
+    elif body.status == PaymentStatus.UNPAID:
+        record.paid_at = None
+
+    await db.commit()
+    return {"id": record.id, "status": record.status, "billing_month": record.billing_month}
+
+
+@router.patch(
+    "/admin/payments/enrollments/{enrollment_id}/access-override",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
+)
+async def set_enrollment_access_override(
+    enrollment_id: uuid.UUID,
+    body: AccessOverrideRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    enrollment = await db.get(GroupEnrollment, enrollment_id)
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Enrollment not found")
+    enrollment.access_override = body.access_override
+    await db.commit()
+    return {"enrollment_id": enrollment.id, "access_override": enrollment.access_override}
+
+
+@router.post("/admin/payments/sync-google-sheet")
+async def sync_from_google_sheet(
+    body: GoogleSheetSyncRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = await get_or_create_payment_settings(db)
+    target_url = (body.sheet_url or settings.google_sheet_url or "").strip()
+    if not target_url:
+        raise HTTPException(status_code=400, detail="Google Sheet URL kiritilmagan.")
+
+    if body.sheet_url and body.sheet_url != settings.google_sheet_url:
+        settings.google_sheet_url = body.sheet_url
+
+    try:
+        csv_text = await fetch_google_sheet_csv(target_url)
+        return await sync_payments_from_csv(
+            db,
+            csv_text,
+            settings,
+            default_month=body.default_month,
+            admin_id=actor.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Google Sheets bilan bog'lanib bo'lmadi: {exc}") from exc
+
+
+@router.post("/admin/payments/import-csv")
+async def import_payments_csv(
+    default_month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    file: UploadFile = File(...),
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = await get_or_create_payment_settings(db)
+    raw = await file.read()
+    try:
+        csv_text = raw.decode("utf-8-sig")
+        return await sync_payments_from_csv(
+            db,
+            csv_text,
+            settings,
+            default_month=default_month,
+            admin_id=actor.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get(
+    "/admin/payments/receipts",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
+)
+async def list_payment_receipts(
+    review_status: ReceiptReviewStatus | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(PaymentSubmission)
+        .options(
+            selectinload(PaymentSubmission.student),
+            selectinload(PaymentSubmission.group),
+            selectinload(PaymentSubmission.receipt_asset),
+        )
+        .order_by(PaymentSubmission.created_at.desc())
+    )
+    if review_status:
+        stmt = stmt.where(PaymentSubmission.review_status == review_status)
+    rows = (await db.scalars(stmt)).all()
+    return [
+        {
+            "id": r.id,
+            "student_id": r.student_id,
+            "student_name": r.student.full_name,
+            "student_email": r.student.email,
+            "group_id": r.group_id,
+            "group_name": r.group.name if r.group else "Barcha guruhlar",
+            "billing_month": r.billing_month,
+            "amount": r.amount,
+            "payment_method": r.payment_method,
+            "reference_id": r.reference_id,
+            "student_note": r.student_note,
+            "has_file": r.receipt_asset_id is not None,
+            "filename": r.receipt_asset.original_filename if r.receipt_asset else None,
+            "mime_type": r.receipt_asset.mime_type if r.receipt_asset else None,
+            "review_status": r.review_status.value,
+            "review_note": r.review_note,
+            "created_at": r.created_at,
+            "reviewed_at": r.reviewed_at,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/payments/receipts/{receipt_id}/file")
+async def get_receipt_file(
+    receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(PaymentSubmission)
+        .options(selectinload(PaymentSubmission.receipt_asset))
+        .where(PaymentSubmission.id == receipt_id)
+    )
+    sub = await db.scalar(stmt)
+    if not sub or not sub.receipt_asset:
+        raise HTTPException(status_code=404, detail="Receipt file not found")
+    if current_user.role not in {UserRole.SUPER_ADMIN, UserRole.ADMIN} and sub.student_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    storage = get_storage_provider()
+    data = await storage.read(sub.receipt_asset.storage_key)
+    return Response(
+        content=data,
+        media_type=sub.receipt_asset.mime_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{sub.receipt_asset.original_filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/admin/payments/receipts/{receipt_id}/review")
+async def review_payment_receipt(
+    receipt_id: uuid.UUID,
+    body: ReviewReceiptRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await db.get(PaymentSubmission, receipt_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Payment receipt not found")
+
+    now = datetime.now(timezone.utc)
+    sub.reviewed_by_id = actor.id
+    sub.reviewed_at = now
+    sub.review_note = body.review_note.strip() if body.review_note else None
+
+    if body.action == "approve":
+        sub.review_status = ReceiptReviewStatus.APPROVED
+        # Automatically mark student's monthly tuition as PAID & unlock lessons!
+        stmt = select(StudentPayment).where(
+            StudentPayment.student_id == sub.student_id,
+            StudentPayment.billing_month == sub.billing_month,
+            StudentPayment.group_id == sub.group_id
+            if sub.group_id
+            else StudentPayment.group_id.is_(None),
+        )
+        pay = await db.scalar(stmt)
+        if not pay:
+            pay = StudentPayment(
+                student_id=sub.student_id,
+                group_id=sub.group_id,
+                billing_month=sub.billing_month,
+            )
+            db.add(pay)
+        pay.status = PaymentStatus.PAID
+        pay.amount_paid = sub.amount
+        pay.paid_at = now
+        pay.source = PaymentSource.RECEIPT
+        pay.notes = f"Receipt #{str(sub.id)[:8]} ({sub.payment_method})"
+        pay.updated_by_id = actor.id
+    else:
+        sub.review_status = ReceiptReviewStatus.REJECTED
+
+    await db.commit()
+    return {"id": sub.id, "review_status": sub.review_status.value}
+
+
+# -------------------- STUDENT PAYMENT RECEIPT ENDPOINTS --------------------
+
+@router.get("/student/payment-info")
+async def get_student_payment_info(
+    student: User = Depends(require_roles(UserRole.STUDENT)),
+    db: AsyncSession = Depends(get_db),
+):
+    s = await get_or_create_payment_settings(db)
+    stmt = (
+        select(PaymentSubmission)
+        .options(selectinload(PaymentSubmission.group))
+        .where(PaymentSubmission.student_id == student.id)
+        .order_by(PaymentSubmission.created_at.desc())
+        .limit(20)
+    )
+    receipts = (await db.scalars(stmt)).all()
+    return {
+        "default_due_day": s.default_due_day,
+        "current_month": current_billing_month(),
+        "payment_instructions": s.payment_instructions,
+        "payment_link": s.payment_link,
+        "receipts": [
+            {
+                "id": r.id,
+                "group_name": r.group.name if r.group else "Barcha guruhlar",
+                "billing_month": r.billing_month,
+                "amount": r.amount,
+                "payment_method": r.payment_method,
+                "review_status": r.review_status.value,
+                "review_note": r.review_note,
+                "created_at": r.created_at,
+            }
+            for r in receipts
+        ],
+    }
+
+
+@router.post("/student/payment-receipts", status_code=status.HTTP_201_CREATED)
+async def submit_student_payment_receipt(
+    billing_month: str = Form(..., pattern=r"^\d{4}-\d{2}$"),
+    amount: Decimal = Form(...),
+    payment_method: str = Form("card_transfer"),
+    group_id: str | None = Form(default=None),
+    reference_id: str | None = Form(default=None),
+    student_note: str | None = Form(default=None),
+    receipt_file: UploadFile | None = File(default=None),
+    student: User = Depends(require_roles(UserRole.STUDENT)),
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_group_id: uuid.UUID | None = uuid.UUID(group_id) if group_id else None
+    asset_id: uuid.UUID | None = None
+
+    if receipt_file and receipt_file.filename:
+        data, _, ext, mime_type, sha256 = await validate_and_read_upload(
+            receipt_file, allowed_types={MaterialType.IMAGE, MaterialType.PDF}
+        )
+        storage = get_storage_provider()
+        key = build_storage_key(f"receipts/{billing_month}/{student.id}", ext)
+        await storage.save(key, data, mime_type)
+        asset = MediaAsset(
+            uploaded_by_id=student.id,
+            storage_backend=storage.backend,
+            storage_key=key,
+            original_filename=receipt_file.filename,
+            mime_type=mime_type,
+            file_extension=ext,
+            size_bytes=len(data),
+            sha256_checksum=sha256,
+        )
+        db.add(asset)
+        await db.flush()
+        asset_id = asset.id
+
+    sub = PaymentSubmission(
+        student_id=student.id,
+        group_id=parsed_group_id,
+        billing_month=billing_month,
+        amount=amount,
+        payment_method=payment_method,
+        reference_id=reference_id.strip() if reference_id else None,
+        student_note=student_note.strip() if student_note else None,
+        receipt_asset_id=asset_id,
+        review_status=ReceiptReviewStatus.PENDING,
+    )
+    db.add(sub)
+    await db.commit()
+    return {"id": sub.id, "review_status": sub.review_status.value}
+
+
+# -------------------- EXTERNAL PAYMENT WEBHOOK (Click/Payme/Telegram Bot) --------------------
+
+@router.post("/webhooks/payments")
+async def receive_payment_webhook(
+    body: PaymentWebhookRequest,
+    x_payment_secret: str | None = Header(default=None, alias="X-Payment-Secret"),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = await get_or_create_payment_settings(db)
+    if not settings.webhook_secret or not x_payment_secret or not secrets.compare_digest(
+        settings.webhook_secret, x_payment_secret
+    ):
+        raise HTTPException(status_code=401, detail="Invalid X-Payment-Secret header")
+
+    student = await db.scalar(
+        select(User).where(User.email == body.student_email.strip().lower(), User.role == UserRole.STUDENT)
+    )
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found by email")
+
+    group_id: uuid.UUID | None = None
+    if body.group_code:
+        grp = await db.scalar(select(StudyGroup).where(StudyGroup.code.ilike(body.group_code.strip())))
+        if grp:
+            group_id = grp.id
+
+    month = body.billing_month or current_billing_month()
+    pay_status = parse_payment_status_cell(body.status)
+
+    stmt = select(StudentPayment).where(
+        StudentPayment.student_id == student.id,
+        StudentPayment.billing_month == month,
+        StudentPayment.group_id == group_id if group_id else StudentPayment.group_id.is_(None),
+    )
+    record = await db.scalar(stmt)
+    if not record:
+        record = StudentPayment(student_id=student.id, group_id=group_id, billing_month=month)
+        db.add(record)
+
+    record.status = pay_status
+    record.amount_paid = body.amount
+    record.source = PaymentSource.WEBHOOK
+    record.notes = f"Webhook ref: {body.reference_id}" if body.reference_id else "External webhook"
+    if pay_status == PaymentStatus.PAID:
+        record.paid_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    return {
+        "status": "processed",
+        "student_email": student.email,
+        "billing_month": month,
+        "payment_status": record.status.value,
+    }

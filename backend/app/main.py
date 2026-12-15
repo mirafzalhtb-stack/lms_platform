@@ -1,0 +1,93 @@
+import logging
+import uuid
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+
+from app.api.v1.endpoints import (
+    admin,
+    assignments,
+    attendance,
+    auth,
+    courses,
+    lessons,
+    materials,
+    payments,
+    presentations,
+    python_runner,
+    reminders,
+    schedule,
+)
+from app.core.config import get_settings
+
+logger = logging.getLogger("lms.api")
+settings = get_settings()
+
+app = FastAPI(title=settings.APP_NAME, version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.FRONTEND_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def add_security_and_trace_headers(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(_: Request, exc: IntegrityError):
+    logger.warning("Database integrity error: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": "Record already exists or violates a relational constraint."},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Validation failed", "errors": exc.errors()},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_: Request, exc: Exception):
+    logger.exception("Unhandled server exception: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error. Please try again later."},
+    )
+
+
+for router in (
+    auth.router,
+    admin.router,
+    courses.router,
+    reminders.router,
+    lessons.router,
+    materials.router,
+    presentations.router,
+    assignments.router,
+    attendance.router,
+    python_runner.router,
+    schedule.router,
+    payments.router,
+):
+    app.include_router(router, prefix=settings.API_V1_PREFIX)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}

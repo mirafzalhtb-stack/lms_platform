@@ -1,0 +1,43 @@
+from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
+from app.models.attendance import AttendanceRecord
+from app.models.base import Base
+from app.models.course import Course, CourseModule, GroupLessonCustomization
+from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
+from app.models.lesson import Lesson, LessonMaterial, MediaAsset, VideoReminderQuestion
+from app.models.payment import PaymentSettings, PaymentSubmission, StudentPayment
+from app.models.reminder import TeacherReminder
+from app.models.schedule import ScheduleEntry
+from app.models.submission import IeltsAnswer, PythonSubmission, Submission, SubmissionComment, SubmissionFile
+from app.models.user import RefreshToken, TeacherFeaturePermission, User
+
+__all__ = [
+    "Base",
+    "Course",
+    "CourseModule",
+    "GroupLessonCustomization",
+    "User",
+    "TeacherFeaturePermission",
+    "RefreshToken",
+    "StudyGroup",
+    "GroupTeacher",
+    "GroupEnrollment",
+    "TeacherReminder",
+    "ScheduleEntry",
+    "AttendanceRecord",
+    "PaymentSettings",
+    "PaymentSubmission",
+    "StudentPayment",
+    "MediaAsset",
+    "Lesson",
+    "LessonMaterial",
+    "VideoReminderQuestion",
+    "Assignment",
+    "PythonTaskConfig",
+    "IeltsSection",
+    "IeltsQuestion",
+    "Submission",
+    "SubmissionFile",
+    "PythonSubmission",
+    "IeltsAnswer",
+    "SubmissionComment",
+]

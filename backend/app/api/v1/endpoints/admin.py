@@ -1,0 +1,362 @@
+from __future__ import annotations
+
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.core.permissions import require_roles
+from app.core.security import hash_password
+from app.models.course import CourseModule
+from app.models.enums import EnrollmentStatus, UserRole
+from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
+from app.models.user import TeacherFeaturePermission, User
+
+router = APIRouter(
+    prefix="/admin",
+    tags=["Admin & Super Admin"],
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
+)
+
+
+class CreateUserRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8)
+    full_name: str = Field(min_length=2, max_length=150)
+    role: UserRole
+
+
+class UpdateUserRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    is_active: bool | None = None
+
+
+class TeacherFeatureToggleRequest(BaseModel):
+    python_compiler_enabled: bool = False
+    ielts_module_enabled: bool = False
+    server_video_upload_enabled: bool = False
+
+
+class CreateGroupRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    code: str = Field(min_length=2, max_length=32)
+    subject: str | None = None
+    description: str | None = None
+    course_module_id: uuid.UUID | None = None
+    python_compiler_override: bool | None = None
+    ielts_module_override: bool | None = None
+    server_video_upload_override: bool | None = None
+
+
+class GroupModuleLinkRequest(BaseModel):
+    course_module_id: uuid.UUID | None = None
+
+
+@router.get("/users")
+async def list_users(
+    role: UserRole | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(User).options(selectinload(User.feature_permissions)).order_by(User.created_at.desc())
+    if role:
+        stmt = stmt.where(User.role == role)
+    users = (await db.scalars(stmt)).all()
+    return [
+        {
+            "id": u.id,
+            "email": u.email,
+            "full_name": u.full_name,
+            "role": u.role,
+            "is_active": u.is_active,
+            "features": (
+                {
+                    "python_compiler_enabled": u.feature_permissions.python_compiler_enabled,
+                    "ielts_module_enabled": u.feature_permissions.ielts_module_enabled,
+                    "server_video_upload_enabled": u.feature_permissions.server_video_upload_enabled,
+                }
+                if u.feature_permissions
+                else None
+            ),
+        }
+        for u in users
+    ]
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED)
+async def create_user(
+    body: CreateUserRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    if actor.role == UserRole.ADMIN and body.role not in {UserRole.TEACHER, UserRole.STUDENT}:
+        raise HTTPException(
+            status_code=403,
+            detail="Admin faqat Teacher va Student hisoblarini yarata oladi. Admin yaratish uchun Super Admin kerak.",
+        )
+
+    exists = await db.scalar(select(User.id).where(User.email == body.email.lower()))
+    if exists:
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    user = User(
+        email=body.email.lower(),
+        password_hash=hash_password(body.password),
+        full_name=body.full_name,
+        role=body.role,
+        created_by_id=actor.id,
+    )
+    db.add(user)
+    await db.flush()
+
+    if user.role == UserRole.TEACHER:
+        db.add(TeacherFeaturePermission(teacher_id=user.id, updated_by_id=actor.id))
+
+    await db.commit()
+    return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role}
+
+
+@router.patch("/users/{user_id}")
+async def update_user(
+    user_id: uuid.UUID,
+    body: UpdateUserRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if actor.role == UserRole.ADMIN and user.role not in {UserRole.TEACHER, UserRole.STUDENT}:
+        raise HTTPException(status_code=403, detail="Admin faqat Teacher va Student hisoblarini tahrirlay oladi.")
+    if body.full_name is not None:
+        user.full_name = body.full_name
+    if body.is_active is not None:
+        user.is_active = body.is_active
+    await db.commit()
+    return {"id": user.id, "full_name": user.full_name, "is_active": user.is_active}
+
+
+@router.put("/teachers/{teacher_id}/permissions")
+async def update_teacher_permissions(
+    teacher_id: uuid.UUID,
+    body: TeacherFeatureToggleRequest,
+    admin: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    teacher = await db.get(User, teacher_id)
+    if not teacher or teacher.role != UserRole.TEACHER:
+        raise HTTPException(status_code=404, detail="Teacher not found")
+
+    perms = await db.get(TeacherFeaturePermission, teacher_id)
+    if not perms:
+        perms = TeacherFeaturePermission(teacher_id=teacher_id)
+        db.add(perms)
+
+    perms.python_compiler_enabled = body.python_compiler_enabled
+    perms.ielts_module_enabled = body.ielts_module_enabled
+    perms.server_video_upload_enabled = body.server_video_upload_enabled
+    perms.updated_by_id = admin.id
+    await db.commit()
+    return {"teacher_id": teacher_id, **body.model_dump()}
+
+
+@router.get("/groups")
+async def list_all_groups(db: AsyncSession = Depends(get_db)):
+    stmt = (
+        select(StudyGroup)
+        .options(
+            selectinload(StudyGroup.teachers),
+            selectinload(StudyGroup.enrollments),
+            selectinload(StudyGroup.course_module).selectinload(CourseModule.course),
+        )
+        .order_by(StudyGroup.created_at.desc())
+    )
+    groups = (await db.scalars(stmt)).all()
+    return [
+        {
+            "id": g.id,
+            "name": g.name,
+            "code": g.code,
+            "subject": g.subject,
+            "course_module_id": g.course_module_id,
+            "course_title": g.course_module.course.title if g.course_module and g.course_module.course else None,
+            "module_title": g.course_module.title if g.course_module else None,
+            "teacher_ids": [t.teacher_id for t in g.teachers],
+            "student_count": len(g.enrollments),
+            "overrides": {
+                "python_compiler_override": g.python_compiler_override,
+                "ielts_module_override": g.ielts_module_override,
+                "server_video_upload_override": g.server_video_upload_override,
+            },
+        }
+        for g in groups
+    ]
+
+
+@router.patch("/groups/{group_id}/module")
+async def update_group_course_module(
+    group_id: uuid.UUID,
+    body: GroupModuleLinkRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    group = await db.get(StudyGroup, group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Study group not found")
+    if body.course_module_id is not None:
+        mod = await db.get(CourseModule, body.course_module_id)
+        if not mod:
+            raise HTTPException(status_code=404, detail="Course module not found")
+    group.course_module_id = body.course_module_id
+    await db.commit()
+    return {"group_id": group.id, "course_module_id": group.course_module_id}
+
+
+@router.post("/groups", status_code=status.HTTP_201_CREATED)
+async def create_group(
+    body: CreateGroupRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    data = body.model_dump()
+    if actor.role == UserRole.ADMIN:
+        data["python_compiler_override"] = None
+        data["ielts_module_override"] = None
+        data["server_video_upload_override"] = None
+    group = StudyGroup(**data, created_by_id=actor.id)
+    db.add(group)
+    await db.commit()
+    return {"id": group.id, "name": group.name, "code": group.code}
+
+
+@router.post("/groups/{group_id}/teachers/{teacher_id}", status_code=status.HTTP_201_CREATED)
+async def assign_teacher_to_group(
+    group_id: uuid.UUID,
+    teacher_id: uuid.UUID,
+    is_primary: bool = True,
+    db: AsyncSession = Depends(get_db),
+):
+    teacher = await db.get(User, teacher_id)
+    if not teacher or teacher.role != UserRole.TEACHER:
+        raise HTTPException(status_code=404, detail="Teacher not found")
+
+    db.add(GroupTeacher(group_id=group_id, teacher_id=teacher_id, is_primary=is_primary))
+    await db.commit()
+    return {"group_id": group_id, "teacher_id": teacher_id, "is_primary": is_primary}
+
+
+class GroupFeatureOverrideRequest(BaseModel):
+    python_compiler_override: bool | None = None
+    ielts_module_override: bool | None = None
+    server_video_upload_override: bool | None = None
+
+
+@router.patch("/groups/{group_id}/features")
+async def update_group_feature_overrides(
+    group_id: uuid.UUID,
+    body: GroupFeatureOverrideRequest,
+    _: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    group = await db.get(StudyGroup, group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Study group not found")
+    group.python_compiler_override = body.python_compiler_override
+    group.ielts_module_override = body.ielts_module_override
+    group.server_video_upload_override = body.server_video_upload_override
+    await db.commit()
+    return {"group_id": group_id, **body.model_dump()}
+
+
+@router.get("/groups/{group_id}/members")
+async def list_group_members(
+    group_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(StudyGroup)
+        .options(
+            selectinload(StudyGroup.teachers).selectinload(GroupTeacher.teacher),
+            selectinload(StudyGroup.enrollments).selectinload(GroupEnrollment.student),
+        )
+        .where(StudyGroup.id == group_id)
+    )
+    group = await db.scalar(stmt)
+    if not group:
+        raise HTTPException(status_code=404, detail="Study group not found")
+    return {
+        "group_id": group.id,
+        "teachers": [
+            {"id": gt.teacher.id, "full_name": gt.teacher.full_name, "email": gt.teacher.email}
+            for gt in group.teachers
+        ],
+        "students": [
+            {
+                "id": en.student.id,
+                "full_name": en.student.full_name,
+                "email": en.student.email,
+                "status": en.status,
+            }
+            for en in group.enrollments
+        ],
+    }
+
+
+@router.delete("/groups/{group_id}/teachers/{teacher_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_teacher_from_group(
+    group_id: uuid.UUID,
+    teacher_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.scalar(
+        select(GroupTeacher).where(
+            GroupTeacher.group_id == group_id,
+            GroupTeacher.teacher_id == teacher_id,
+        )
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Teacher assignment not found")
+    await db.delete(row)
+    await db.commit()
+
+
+@router.delete("/groups/{group_id}/enrollments/{student_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def unenroll_student(
+    group_id: uuid.UUID,
+    student_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.scalar(
+        select(GroupEnrollment).where(
+            GroupEnrollment.group_id == group_id,
+            GroupEnrollment.student_id == student_id,
+        )
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Enrollment not found")
+    await db.delete(row)
+    await db.commit()
+
+
+@router.post("/groups/{group_id}/enrollments/{student_id}", status_code=status.HTTP_201_CREATED)
+async def enroll_student(
+    group_id: uuid.UUID,
+    student_id: uuid.UUID,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    student = await db.get(User, student_id)
+    if not student or student.role != UserRole.STUDENT:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    db.add(
+        GroupEnrollment(
+            group_id=group_id,
+            student_id=student_id,
+            status=EnrollmentStatus.ACTIVE,
+            enrolled_by_id=actor.id,
+        )
+    )
+    await db.commit()
+    return {"group_id": group_id, "student_id": student_id, "status": EnrollmentStatus.ACTIVE}
