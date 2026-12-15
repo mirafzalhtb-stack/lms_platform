@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 import logging
 import uuid
 from fastapi import FastAPI, Request, status
@@ -21,11 +23,35 @@ from app.api.v1.endpoints import (
     schedule,
 )
 from app.core.config import get_settings
+from app.services.crm_import_service import run_scheduled_crm_sync_tick
 
 logger = logging.getLogger("lms.api")
 settings = get_settings()
 
-app = FastAPI(title=settings.APP_NAME, version="1.0.0")
+
+async def _crm_auto_sync_loop() -> None:
+    while True:
+        try:
+            await run_scheduled_crm_sync_tick()
+        except Exception as exc:
+            logger.warning("Auto-sync loop error: %s", exc)
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_crm_auto_sync_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

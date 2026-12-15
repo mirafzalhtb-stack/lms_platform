@@ -51,6 +51,9 @@ class PaymentSettings(TimestampMixin, Base):
     payment_instructions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     payment_link: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     webhook_secret: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    auto_sync_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    auto_sync_interval_minutes: Mapped[int] = mapped_column(Integer, default=5, server_default="5", nullable=False)
+    last_sync_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class StudentPayment(UUIDPrimaryKeyMixin, TimestampMixin, Base):

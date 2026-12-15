@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import io
+import logging
 import re
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
@@ -12,8 +14,12 @@ from openpyxl import load_workbook
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import AsyncSessionLocal
 from app.core.sanitize import sanitize_text
 from app.core.security import hash_password
+
+logger = logging.getLogger("lms.crm_sync")
+crm_sync_lock = asyncio.Lock()
 from app.models.attendance import AttendanceRecord
 from app.models.course import Course, CourseModule
 from app.models.enums import (
@@ -319,11 +325,13 @@ async def import_full_crm_workbook(
     teacher_pw_hash = hash_password(default_teacher_password)
     student_pw_hash = hash_password(default_student_password)
 
-    # 3. Oqituvchilar -> Teachers
+    # 3. Oqituvchilar -> Teachers (including soft-delete deactivation)
     for row in _read_sheet_rows(wb, "Oqituvchilar"):
-        if _is_deleted(row):
-            continue
         tid = _parse_uuid(row.get("kalit"))
+        if _is_deleted(row):
+            if tid and tid in user_by_id:
+                user_by_id[tid].is_active = False
+            continue
         name = sanitize_text(str(row.get("F.I.Sh") or ""), max_length=150)
         if not tid or not name:
             continue
@@ -348,11 +356,13 @@ async def import_full_crm_workbook(
             user.is_active = is_active
         counts["teachers"] += 1
 
-    # 4. Oquvchilar -> Students
+    # 4. Oquvchilar -> Students (including soft-delete deactivation)
     for row in _read_sheet_rows(wb, "Oquvchilar"):
-        if _is_deleted(row):
-            continue
         sid = _parse_uuid(row.get("kalit"))
+        if _is_deleted(row):
+            if sid and sid in user_by_id:
+                user_by_id[sid].is_active = False
+            continue
         name = sanitize_text(str(row.get("F.I.Sh") or ""), max_length=150)
         if not sid or not name:
             continue
@@ -387,9 +397,12 @@ async def import_full_crm_workbook(
     teachers_needing_python: set[uuid.UUID] = set()
 
     for row in _read_sheet_rows(wb, "Guruhlar"):
-        if _is_deleted(row):
-            continue
         gid = _parse_uuid(row.get("kalit"))
+        if _is_deleted(row):
+            if gid and gid in group_by_id:
+                group_by_id[gid].is_archived = True
+                await db.execute(delete(ScheduleEntry).where(ScheduleEntry.group_id == gid))
+            continue
         gname = sanitize_text(str(row.get("Guruh") or ""), max_length=180)
         if not gid or not gname:
             continue
@@ -503,10 +516,12 @@ async def import_full_crm_workbook(
         for e in (await db.scalars(select(GroupEnrollment))).all()
     }
     for row in _read_sheet_rows(wb, "GuruhOquvchi"):
-        if _is_deleted(row):
-            continue
         gid = _parse_uuid(row.get("guruhId"))
         sid = _parse_uuid(row.get("oquvchiId"))
+        if _is_deleted(row):
+            if gid and sid and (gid, sid) in existing_enrollments:
+                existing_enrollments[(gid, sid)].status = EnrollmentStatus.DROPPED
+            continue
         if not gid or not sid or gid not in group_by_id or sid not in user_by_id:
             continue
         left_val = str(row.get("Chiqqan sana") or "").strip()
@@ -534,11 +549,13 @@ async def import_full_crm_workbook(
             for a in (await db.scalars(select(AttendanceRecord))).all()
         }
         for row in _read_sheet_rows(wb, "Davomat"):
-            if _is_deleted(row):
-                continue
             gid = _parse_uuid(row.get("guruhId"))
             sid = _parse_uuid(row.get("oquvchiId"))
             s_date = _parse_date(row.get("Sana"), str(row.get("kalit") or ""))
+            if _is_deleted(row):
+                if gid and sid and s_date and (gid, sid, s_date) in existing_att:
+                    await db.delete(existing_att.pop((gid, sid, s_date)))
+                continue
             if not gid or not sid or not s_date or gid not in group_by_id or sid not in user_by_id:
                 continue
             att_status = _parse_attendance_status(row.get("Holat"))
@@ -612,9 +629,17 @@ async def import_full_crm_workbook(
             rec.updated_by_id = admin_id
             counts["payments"] += 1
 
+        # If a previously Google-Sheets-synced payment was deleted in Excel, revert it to UNPAID
+        for key, rec in existing_pay.items():
+            if rec.source == PaymentSource.GOOGLE_SHEETS and key not in agg and rec.status == PaymentStatus.PAID:
+                rec.status = PaymentStatus.UNPAID
+                rec.amount_paid = Decimal("0")
+                rec.paid_at = None
+
     settings = await get_or_create_payment_settings(db)
     settings.last_synced_at = datetime.now(timezone.utc)
     settings.last_sync_summary = {"crm_full_import": counts}
+    settings.last_sync_error = None
 
     await db.commit()
     wb.close()
@@ -624,3 +649,29 @@ async def import_full_crm_workbook(
         "default_teacher_password": default_teacher_password,
         "default_student_password": default_student_password,
     }
+
+
+async def run_scheduled_crm_sync_tick() -> None:
+    """Checks PaymentSettings and triggers background CRM Google Sheets sync when due."""
+    if crm_sync_lock.locked():
+        return
+    async with crm_sync_lock:
+        async with AsyncSessionLocal() as db:
+            settings = await get_or_create_payment_settings(db)
+            if not settings.auto_sync_enabled or not settings.google_sheet_url:
+                return
+            now = datetime.now(timezone.utc)
+            interval = timedelta(minutes=max(1, settings.auto_sync_interval_minutes or 5))
+            if settings.last_synced_at and (now - settings.last_synced_at) < interval:
+                return
+
+            try:
+                logger.info("Running scheduled CRM Google Sheets auto-sync...")
+                xlsx_bytes = await fetch_google_sheet_xlsx(settings.google_sheet_url)
+                res = await import_full_crm_workbook(db, xlsx_bytes)
+                logger.info("Scheduled CRM auto-sync complete: %s", res["counts"])
+            except Exception as exc:
+                logger.warning("Scheduled CRM auto-sync failed: %s", exc)
+                settings.last_sync_error = str(exc)[:500]
+                settings.last_synced_at = now
+                await db.commit()

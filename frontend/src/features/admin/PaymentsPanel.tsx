@@ -49,6 +49,9 @@ export const PaymentsPanel: React.FC = () => {
     payment_instructions: "",
     payment_link: "",
     webhook_secret: "",
+    auto_sync_enabled: false,
+    auto_sync_interval_minutes: 5,
+    last_sync_error: null,
     last_synced_at: null,
     last_sync_summary: {},
   });
@@ -90,11 +93,43 @@ export const PaymentsPanel: React.FC = () => {
         payment_instructions: settings.payment_instructions || null,
         payment_link: settings.payment_link || null,
         webhook_secret: settings.webhook_secret || null,
+        auto_sync_enabled: settings.auto_sync_enabled,
+        auto_sync_interval_minutes: settings.auto_sync_interval_minutes,
       });
-      notify("To'lov, chek qabul qilish va Google Sheets sozlamalari saqlandi.", "success");
+      notify("To'lov, Auto-Sync va Google Sheets sozlamalari saqlandi.", "success");
       await load(month);
     } catch (err) {
       notify(getApiErrorMessage(err, "Sozlamalarni saqlab bo'lmadi."), "error");
+    }
+  };
+
+  const handleToggleAutoSync = async (enabled: boolean, intervalMins = settings.auto_sync_interval_minutes) => {
+    const next = { ...settings, auto_sync_enabled: enabled, auto_sync_interval_minutes: intervalMins };
+    setSettings(next);
+    try {
+      await paymentsApi.updateSettings({
+        default_due_day: next.default_due_day,
+        auto_block_enabled: next.auto_block_enabled,
+        google_sheet_url: next.google_sheet_url || null,
+        email_column: next.email_column,
+        status_column: next.status_column,
+        month_column: next.month_column,
+        amount_column: next.amount_column,
+        group_code_column: next.group_code_column,
+        payment_instructions: next.payment_instructions || null,
+        payment_link: next.payment_link || null,
+        webhook_secret: next.webhook_secret || null,
+        auto_sync_enabled: enabled,
+        auto_sync_interval_minutes: intervalMins,
+      });
+      notify(
+        enabled
+          ? `Avtomatik sinxron yoqildi (har ${intervalMins} daqiqada).`
+          : "Avtomatik sinxron o'chirildi.",
+        "success"
+      );
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Auto-Sync sozlamasini saqlab bo'lmadi."), "error");
     }
   };
 
@@ -249,16 +284,49 @@ export const PaymentsPanel: React.FC = () => {
               bosilganda dublikat yaratmaydi).
             </p>
           </div>
-          <button
-            type="button"
-            disabled={crmSyncing}
-            onClick={() => void handleFullCrmImport()}
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <RefreshCw className={`w-4 h-4 ${crmSyncing ? "animate-spin" : ""}`} />
-            {crmSyncing ? "Import qilinmoqda..." : "CRM'dan hammasini import qilish"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.auto_sync_enabled}
+                onChange={(e) => void handleToggleAutoSync(e.target.checked)}
+              />
+              <span>Auto-Sync</span>
+              {settings.auto_sync_enabled && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              )}
+            </label>
+            <select
+              value={settings.auto_sync_interval_minutes}
+              onChange={(e) =>
+                void handleToggleAutoSync(settings.auto_sync_enabled, Number(e.target.value))
+              }
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+              title="Avtomatik sinxron intervali"
+            >
+              <option value={1}>Har 1 daqiqada</option>
+              <option value={5}>Har 5 daqiqada</option>
+              <option value={15}>Har 15 daqiqada</option>
+              <option value={30}>Har 30 daqiqada</option>
+              <option value={60}>Har 1 soatda</option>
+            </select>
+            <button
+              type="button"
+              disabled={crmSyncing}
+              onClick={() => void handleFullCrmImport()}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${crmSyncing ? "animate-spin" : ""}`} />
+              {crmSyncing ? "Import qilinmoqda..." : "Hozir import qilish"}
+            </button>
+          </div>
         </div>
+
+        {settings.last_sync_error && (
+          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+            Oxirgi Auto-Sync xatosi: {settings.last_sync_error}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="md:col-span-3">

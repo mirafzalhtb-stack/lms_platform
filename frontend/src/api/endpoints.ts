@@ -269,6 +269,9 @@ export interface PaymentSettingsDTO {
   payment_instructions: string | null;
   payment_link: string | null;
   webhook_secret: string | null;
+  auto_sync_enabled: boolean;
+  auto_sync_interval_minutes: number;
+  last_sync_error: string | null;
   last_synced_at: string | null;
   last_sync_summary: Record<string, unknown>;
 }
@@ -763,7 +766,9 @@ export const paymentsApi = {
     const { data } = await apiClient.get<PaymentSettingsDTO>("/admin/payments/settings");
     return data;
   },
-  updateSettings: async (payload: Omit<PaymentSettingsDTO, "last_synced_at" | "last_sync_summary">) => {
+  updateSettings: async (
+    payload: Omit<PaymentSettingsDTO, "last_synced_at" | "last_sync_summary" | "last_sync_error">
+  ) => {
     const { data } = await apiClient.put("/admin/payments/settings", payload);
     return data;
   },

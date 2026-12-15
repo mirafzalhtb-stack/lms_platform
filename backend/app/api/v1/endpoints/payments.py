@@ -29,7 +29,11 @@ from app.models.group import GroupEnrollment, StudyGroup
 from app.models.lesson import MediaAsset
 from app.models.payment import PaymentSubmission, StudentPayment
 from app.models.user import User
-from app.services.crm_import_service import fetch_google_sheet_xlsx, import_full_crm_workbook
+from app.services.crm_import_service import (
+    crm_sync_lock,
+    fetch_google_sheet_xlsx,
+    import_full_crm_workbook,
+)
 from app.services.payment_service import (
     current_billing_month,
     evaluate_student_group_access,
@@ -54,6 +58,8 @@ class PaymentSettingsUpdate(BaseModel):
     payment_instructions: str | None = None
     payment_link: str | None = None
     webhook_secret: str | None = None
+    auto_sync_enabled: bool = False
+    auto_sync_interval_minutes: int = Field(default=5, ge=1, le=1440)
 
 
 class UpsertPaymentRequest(BaseModel):
@@ -119,6 +125,9 @@ async def get_payment_settings(db: AsyncSession = Depends(get_db)):
         "payment_instructions": s.payment_instructions,
         "payment_link": s.payment_link,
         "webhook_secret": s.webhook_secret,
+        "auto_sync_enabled": s.auto_sync_enabled,
+        "auto_sync_interval_minutes": s.auto_sync_interval_minutes,
+        "last_sync_error": s.last_sync_error,
         "last_synced_at": s.last_synced_at,
         "last_sync_summary": s.last_sync_summary,
     }
@@ -274,16 +283,17 @@ async def sync_full_crm_from_google_sheet(
 
     settings.google_sheet_url = target_url
     try:
-        xlsx_bytes = await fetch_google_sheet_xlsx(target_url)
-        return await import_full_crm_workbook(
-            db,
-            xlsx_bytes,
-            admin_id=actor.id,
-            default_teacher_password=body.default_teacher_password,
-            default_student_password=body.default_student_password,
-            import_attendance=body.import_attendance,
-            import_payments=body.import_payments,
-        )
+        async with crm_sync_lock:
+            xlsx_bytes = await fetch_google_sheet_xlsx(target_url)
+            return await import_full_crm_workbook(
+                db,
+                xlsx_bytes,
+                admin_id=actor.id,
+                default_teacher_password=body.default_teacher_password,
+                default_student_password=body.default_student_password,
+                import_attendance=body.import_attendance,
+                import_payments=body.import_payments,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
