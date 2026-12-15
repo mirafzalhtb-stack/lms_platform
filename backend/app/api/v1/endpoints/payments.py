@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.permissions import get_current_user, require_roles
+from app.core.sanitize import safe_download_filename, sanitize_text, validate_http_url
 from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
 from app.models.enums import (
     AccessOverride,
@@ -122,13 +123,24 @@ async def update_payment_settings(
     body: PaymentSettingsUpdate,
     db: AsyncSession = Depends(get_db),
 ):
+    try:
+        safe_sheet_url = validate_http_url(body.google_sheet_url, field_name="Google Sheet URL")
+        safe_pay_link = validate_http_url(body.payment_link, field_name="Payment link")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     s = await get_or_create_payment_settings(db)
-    for field, value in body.model_dump().items():
+    data = body.model_dump()
+    data["google_sheet_url"] = safe_sheet_url
+    data["payment_link"] = safe_pay_link
+    data["payment_instructions"] = sanitize_text(body.payment_instructions, max_length=2000)
+
+    for field, value in data.items():
         if field == "webhook_secret" and not value:
             continue
         setattr(s, field, value)
     await db.commit()
-    return {"status": "updated", **body.model_dump()}
+    return {"status": "updated", **data}
 
 
 @router.get(
@@ -350,11 +362,13 @@ async def get_receipt_file(
 
     storage = get_storage_provider()
     data = await storage.read(sub.receipt_asset.storage_key)
+    safe_name = safe_download_filename(sub.receipt_asset.original_filename, fallback="receipt")
     return Response(
         content=data,
         media_type=sub.receipt_asset.mime_type,
         headers={
-            "Content-Disposition": f'inline; filename="{sub.receipt_asset.original_filename}"',
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -374,7 +388,7 @@ async def review_payment_receipt(
     now = datetime.now(timezone.utc)
     sub.reviewed_by_id = actor.id
     sub.reviewed_at = now
-    sub.review_note = body.review_note.strip() if body.review_note else None
+    sub.review_note = sanitize_text(body.review_note, max_length=500)
 
     if body.action == "approve":
         sub.review_status = ReceiptReviewStatus.APPROVED
@@ -485,9 +499,9 @@ async def submit_student_payment_receipt(
         group_id=parsed_group_id,
         billing_month=billing_month,
         amount=amount,
-        payment_method=payment_method,
-        reference_id=reference_id.strip() if reference_id else None,
-        student_note=student_note.strip() if student_note else None,
+        payment_method=sanitize_text(payment_method, max_length=60) or "card_transfer",
+        reference_id=sanitize_text(reference_id, max_length=120),
+        student_note=sanitize_text(student_note, max_length=1000),
         receipt_asset_id=asset_id,
         review_status=ReceiptReviewStatus.PENDING,
     )

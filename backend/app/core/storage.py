@@ -139,6 +139,22 @@ def get_storage_provider() -> StorageProvider:
     )
 
 
+def _verify_magic_bytes(data: bytes, ext: str) -> None:
+    """Blocks renamed HTML/JS polyglots disguised as images, PDFs, or DOCX files."""
+    if ext in {".jpg", ".jpeg"} and not data.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=400, detail="Invalid JPEG file signature")
+    if ext == ".png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Invalid PNG file signature")
+    if ext == ".pdf" and not data.lstrip().startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF file signature")
+    if ext == ".docx" and not data.startswith(b"PK\x03\x04"):
+        raise HTTPException(status_code=400, detail="Invalid DOCX archive signature")
+    if ext == ".webm" and not data.startswith(b"\x1a\x45\xdf\xa3"):
+        raise HTTPException(status_code=400, detail="Invalid WebM file signature")
+    if ext == ".mp4" and b"ftyp" not in data[:32]:
+        raise HTTPException(status_code=400, detail="Invalid MP4 file signature")
+
+
 async def validate_and_read_upload(
     file: UploadFile,
     *,
@@ -163,6 +179,7 @@ async def validate_and_read_upload(
     if len(data) > max_bytes:
         raise HTTPException(status_code=413, detail=f"File exceeds size limit ({max_bytes // (1024 * 1024)} MB)")
 
+    _verify_magic_bytes(data, ext)
     sha256 = hashlib.sha256(data).hexdigest()
     return data, material_type, ext, content_type, sha256
 

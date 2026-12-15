@@ -51,8 +51,9 @@ export const CoursesListPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [sortBy, setSortBy] = useState<"newest" | "az" | "za">("newest");
 
-  // Create Course Modal
+  // Create Course Modal & Delete Confirmation Modal
   const [showModal, setShowModal] = useState(false);
+  const [deletingCourse, setDeletingCourse] = useState<CourseDTO | null>(null);
   const [title, setTitle] = useState("");
   const [code, setCode] = useState("");
   const [description, setDescription] = useState("");
@@ -121,12 +122,12 @@ export const CoursesListPage: React.FC = () => {
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    if (!window.confirm("Ushbu kursni va uning modullarini o'chirmoqchimisiz?")) return;
+  const handleConfirmDelete = async () => {
+    if (!deletingCourse) return;
     try {
-      await coursesApi.deleteCourse(id);
+      await coursesApi.deleteCourse(deletingCourse.id);
       notify("Kurs o'chirildi.", "success");
+      setDeletingCourse(null);
       await load();
     } catch (err) {
       notify(getApiErrorMessage(err, "O'chirib bo'lmadi."), "error");
@@ -389,7 +390,10 @@ export const CoursesListPage: React.FC = () => {
                           {isAdmin && (
                             <button
                               type="button"
-                              onClick={(e) => void handleDelete(e, c.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeletingCourse(c);
+                              }}
                               className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                               title="O'chirish"
                             >
@@ -469,6 +473,35 @@ export const CoursesListPage: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Delete Course Confirmation Modal */}
+      {deletingCourse && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-xl">
+            <h3 className="font-semibold text-slate-900">Kursni o&apos;chirish</h3>
+            <p className="text-xs text-slate-600">
+              <strong>{deletingCourse.title}</strong> kursi va uning barcha modullarini
+              o&apos;chirmoqchimisiz?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingCourse(null)}
+                className="px-4 py-2 text-xs text-slate-600 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDelete()}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Ha, o&apos;chirish
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

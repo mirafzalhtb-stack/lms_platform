@@ -18,6 +18,7 @@ from app.core.permissions import (
     get_current_user,
     require_roles,
 )
+from app.core.sanitize import safe_download_filename, sanitize_text
 from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
 from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
 from app.models.enums import (
@@ -660,7 +661,8 @@ async def download_submission_file(
         content=content,
         media_type=sf.media_asset.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{sf.media_asset.original_filename}"',
+            "Content-Disposition": f'attachment; filename="{safe_download_filename(sf.media_asset.original_filename)}"',
+            "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -684,7 +686,7 @@ async def grade_submission(
     await ensure_group_access(db, teacher, sub.assignment.group_id, require_teach_access=True)
 
     sub.score = body.score
-    sub.teacher_feedback = body.teacher_feedback
+    sub.teacher_feedback = sanitize_text(body.teacher_feedback, max_length=4000)
     sub.status = SubmissionStatus.GRADED
     sub.graded_by_id = teacher.id
     sub.graded_at = datetime.now(timezone.utc)
@@ -708,7 +710,11 @@ async def add_submission_comment(
         raise HTTPException(status_code=403, detail="Cannot comment on another student's submission")
     await ensure_group_access(db, current_user, sub.assignment.group_id)
 
-    comment = SubmissionComment(submission_id=sub.id, author_id=current_user.id, body=body.body)
+    comment = SubmissionComment(
+        submission_id=sub.id,
+        author_id=current_user.id,
+        body=sanitize_text(body.body, max_length=2000) or "",
+    )
     db.add(comment)
     await db.commit()
     return {"id": comment.id, "body": comment.body, "created_at": comment.created_at}

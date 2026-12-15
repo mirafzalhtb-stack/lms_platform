@@ -19,6 +19,7 @@ from app.core.permissions import (
     get_current_user,
     require_roles,
 )
+from app.core.sanitize import safe_download_filename, sanitize_text
 from app.core.security import create_media_token, decode_token
 from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
 from app.models.enums import MaterialType, UserRole
@@ -258,7 +259,8 @@ async def get_material_file_content(
     content = await storage.read(material.media_asset.storage_key)
     total_size = len(content)
     base_headers = {
-        "Content-Disposition": f'inline; filename="{material.media_asset.original_filename}"',
+        "Content-Disposition": f'inline; filename="{safe_download_filename(material.media_asset.original_filename)}"',
+        "Content-Security-Policy": "default-src 'none'; media-src 'self'; img-src 'self'; sandbox",
         "Accept-Ranges": "bytes",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=300",
@@ -316,7 +318,7 @@ async def create_video_reminder_question(
     question = VideoReminderQuestion(
         student_id=current_user.id,
         material_id=material.id,
-        question_text=body.question_text,
+        question_text=sanitize_text(body.question_text, max_length=1000) or "",
         timestamp_seconds=body.timestamp_seconds,
     )
     db.add(question)

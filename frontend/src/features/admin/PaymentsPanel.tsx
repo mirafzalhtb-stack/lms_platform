@@ -33,6 +33,9 @@ export const PaymentsPanel: React.FC = () => {
   const [month, setMonth] = useState(defaultMonthStr());
   const [items, setItems] = useState<PaymentOverviewItem[]>([]);
   const [receipts, setReceipts] = useState<PaymentReceiptItem[]>([]);
+  const [rejectingReceipt, setRejectingReceipt] = useState<PaymentReceiptItem | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [submittingReject, setSubmittingReject] = useState(false);
   const [previewBlob, setPreviewBlob] = useState<{ url: string; mime: string | null; title: string } | null>(null);
   const [settings, setSettings] = useState<PaymentSettingsDTO>({
     default_due_day: 15,
@@ -124,23 +127,33 @@ export const PaymentsPanel: React.FC = () => {
     }
   };
 
-  const handleReviewReceipt = async (receipt: PaymentReceiptItem, action: "approve" | "reject") => {
-    const review_note =
-      action === "reject"
-        ? window.prompt("Rad etish sababini kiriting (talabaga ko'rinadi):", "Chek aniq emas, qayta yuklang") ??
-          undefined
-        : "Tasdiqlandi";
+  const handleApproveReceipt = async (receipt: PaymentReceiptItem) => {
     try {
-      await paymentsApi.reviewReceipt(receipt.id, { action, review_note });
-      notify(
-        action === "approve"
-          ? `${receipt.student_name} to'lovi tasdiqlandi va darslari ochildi!`
-          : "To'lov cheki rad etildi.",
-        "success"
-      );
+      await paymentsApi.reviewReceipt(receipt.id, { action: "approve", review_note: "Tasdiqlandi" });
+      notify(`${receipt.student_name} to'lovi tasdiqlandi va darslari ochildi!`, "success");
       await load(month);
     } catch (err) {
       notify(getApiErrorMessage(err, "Amalni bajarib bo'lmadi."), "error");
+    }
+  };
+
+  const handleSubmitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectingReceipt) return;
+    setSubmittingReject(true);
+    try {
+      await paymentsApi.reviewReceipt(rejectingReceipt.id, {
+        action: "reject",
+        review_note: rejectReason.trim() || "Chek rad etildi",
+      });
+      notify("To'lov cheki rad etildi.", "success");
+      setRejectingReceipt(null);
+      setRejectReason("");
+      await load(month);
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Rad etishda xatolik."), "error");
+    } finally {
+      setSubmittingReject(false);
     }
   };
 
@@ -237,14 +250,17 @@ export const PaymentsPanel: React.FC = () => {
                   <>
                     <button
                       type="button"
-                      onClick={() => void handleReviewReceipt(r, "approve")}
+                      onClick={() => void handleApproveReceipt(r)}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" /> Tasdiqlash
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleReviewReceipt(r, "reject")}
+                      onClick={() => {
+                        setRejectingReceipt(r);
+                        setRejectReason("");
+                      }}
                       className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" /> Rad etish
@@ -540,6 +556,81 @@ Body: {
           </table>
         </div>
       </div>
+
+      {/* Reject Receipt Form Modal (replaces native JS prompt) */}
+      {rejectingReceipt && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="font-semibold text-sm text-slate-900">To&apos;lov chekini rad etish</h3>
+              <button
+                type="button"
+                onClick={() => setRejectingReceipt(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitReject} className="p-5 space-y-4">
+              <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <div className="font-semibold text-slate-900">{rejectingReceipt.student_name}</div>
+                <div>
+                  {Number(rejectingReceipt.amount).toLocaleString()} so&apos;m •{" "}
+                  {rejectingReceipt.billing_month}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  Rad etish sababi (talabaga ko&apos;rinadi)
+                </label>
+                <div className="flex flex-wrap gap-1.5 pb-1">
+                  {[
+                    "Chek rasmi xira, qayta yuklang",
+                    "Summa to'liq emas",
+                    "To'lov oyi noto'g'ri tanlangan",
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRejectReason(preset)}
+                      className="text-[11px] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={500}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Sababni kiriting..."
+                  className="w-full p-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setRejectingReceipt(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReject}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  {submittingReject ? "Yuborilmoqda..." : "Chekni rad etish"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Receipt Preview Modal */}
       {previewBlob && (

@@ -4,6 +4,7 @@ import { getApiErrorMessage } from "../../api/client";
 import { paymentsApi, type StudentPaymentInfoDTO } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
 import type { StudyGroup } from "../../types/lms";
+import { safeHttpUrl } from "../../utils/sanitize";
 
 interface PaymentSubmitModalProps {
   groups: StudyGroup[];
@@ -94,11 +95,11 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
               {info.payment_instructions && (
                 <p className="text-indigo-950 whitespace-pre-wrap">{info.payment_instructions}</p>
               )}
-              {info.payment_link && (
+              {safeHttpUrl(info.payment_link) && (
                 <a
-                  href={info.payment_link}
+                  href={safeHttpUrl(info.payment_link)!}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-indigo-700 font-semibold underline"
                 >
                   Onlayn to&apos;lov sahifasiga o&apos;tish <ExternalLink className="w-3.5 h-3.5" />
