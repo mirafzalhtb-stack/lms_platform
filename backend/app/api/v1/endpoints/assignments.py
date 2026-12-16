@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Any
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
@@ -23,13 +23,14 @@ from app.core.storage import get_storage_provider, stream_and_save_upload
 from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
 from app.models.enums import (
     AssignmentType,
+    EnrollmentStatus,
     IeltsQuestionType,
     MaterialType,
     PythonRuntime,
     SubmissionStatus,
     UserRole,
 )
-from app.models.group import StudyGroup
+from app.models.group import GroupEnrollment, StudyGroup
 from app.models.lesson import Lesson, MediaAsset
 from app.models.submission import (
     IeltsAnswer,
@@ -120,6 +121,38 @@ def _tag_client_reported_test_results(results: list[dict[str, Any]]) -> list[dic
     return tagged
 
 
+def _apply_auto_grade_if_enabled(
+    assignment: Assignment,
+    sub: Submission,
+    *,
+    objective_points: Decimal | None = None,
+) -> None:
+    """When grading_mode == 'auto', grades the submission immediately within [0, max_score]."""
+    settings = assignment.settings_json or {}
+    if settings.get("grading_mode") != "auto":
+        return
+
+    now = datetime.now(timezone.utc)
+    if assignment.assignment_type == AssignmentType.IELTS and objective_points is not None:
+        final_score = min(assignment.max_score, max(Decimal("0"), objective_points))
+        sub.score = final_score
+        sub.status = SubmissionStatus.GRADED
+        sub.graded_at = now
+        sub.teacher_feedback = "Avtomatik baholandi (test javoblari asosida)"
+        return
+
+    raw_auto = settings.get("auto_grade_score", assignment.max_score)
+    try:
+        auto_score = Decimal(str(raw_auto))
+    except (InvalidOperation, TypeError, ValueError):
+        auto_score = assignment.max_score
+    final_score = min(assignment.max_score, max(Decimal("0"), auto_score))
+    sub.score = final_score
+    sub.status = SubmissionStatus.GRADED
+    sub.graded_at = now
+    sub.teacher_feedback = "Avtomatik baholandi (topshiriq yuklangani asosida)"
+
+
 class PythonConfigInput(BaseModel):
     starter_code: str = ""
     reference_solution: str | None = None
@@ -190,6 +223,14 @@ class GradeSubmissionRequest(BaseModel):
     teacher_feedback: str | None = None
 
 
+class AutoGradeRequest(BaseModel):
+    mode: Literal["objective", "fixed_score"] = "fixed_score"
+    score: Decimal | None = None
+    grade_missing_zero: bool = False
+    overwrite_graded: bool = False
+    teacher_feedback: str | None = None
+
+
 class CommentCreateRequest(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
 
@@ -221,6 +262,31 @@ async def list_group_assignments(
         else {}
     )
 
+    is_staff = current_user.role != UserRole.STUDENT
+    total_students = 0
+    sub_stats: dict[uuid.UUID, dict[str, set[uuid.UUID]]] = {}
+    if is_staff and rows:
+        total_students = (
+            await db.scalar(
+                select(func.count(GroupEnrollment.id)).where(
+                    GroupEnrollment.group_id == group_id,
+                    GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+                )
+            )
+            or 0
+        )
+        all_subs = (
+            await db.scalars(
+                select(Submission).where(Submission.assignment_id.in_([a.id for a in rows]))
+            )
+        ).all()
+        for s in all_subs:
+            bucket = sub_stats.setdefault(s.assignment_id, {"submitted": set(), "graded": set()})
+            if s.attempt_number > 0:
+                bucket["submitted"].add(s.student_id)
+            if s.status == SubmissionStatus.GRADED or s.score is not None:
+                bucket["graded"].add(s.student_id)
+
     output = []
     for a in rows:
         if a.lesson_id is not None and a.lesson_id in unlock_map:
@@ -230,7 +296,8 @@ async def list_group_assignments(
         else:
             is_unlocked = True
             lock_reason = None
-        output.append({
+        grading_mode = (a.settings_json or {}).get("grading_mode", "manual")
+        entry: dict[str, Any] = {
             "id": a.id,
             "title": a.title,
             "assignment_type": a.assignment_type,
@@ -238,9 +305,16 @@ async def list_group_assignments(
             "due_at": a.due_at,
             "lesson_id": a.lesson_id,
             "lesson_title": lesson_titles.get(a.lesson_id) if a.lesson_id else None,
+            "grading_mode": grading_mode,
             "is_unlocked": is_unlocked,
             "lock_reason": lock_reason,
-        })
+        }
+        if is_staff:
+            st = sub_stats.get(a.id, {"submitted": set(), "graded": set()})
+            entry["total_students"] = total_students
+            entry["submitted_count"] = len(st["submitted"])
+            entry["graded_count"] = len(st["graded"])
+        output.append(entry)
     return output
 
 
@@ -603,8 +677,9 @@ async def submit_file_assignment(
             await storage.delete(saved_key)
         raise
 
+    _apply_auto_grade_if_enabled(assignment, sub)
     await db.commit()
-    return {"submission_id": sub.id, "status": sub.status, "file_count": len(files)}
+    return {"submission_id": sub.id, "status": sub.status, "file_count": len(files), "score": sub.score}
 
 
 @router.post("/assignments/{assignment_id}/submit/python", status_code=status.HTTP_201_CREATED)
@@ -658,8 +733,9 @@ async def submit_python_assignment(
     payload["execution_runtime"] = PythonRuntime.PYODIDE
     payload["test_results_json"] = _tag_client_reported_test_results(body.test_results_json)
     db.add(PythonSubmission(submission_id=sub.id, **payload))
+    _apply_auto_grade_if_enabled(assignment, sub)
     await db.commit()
-    return {"submission_id": sub.id, "status": sub.status}
+    return {"submission_id": sub.id, "status": sub.status, "score": sub.score}
 
 
 @router.post("/assignments/{assignment_id}/submit/ielts", status_code=status.HTTP_201_CREATED)
@@ -723,6 +799,8 @@ async def submit_ielts_assignment(
     db.add(sub)
     await db.flush()
 
+    total_objective_points = Decimal("0.00")
+    has_objective = False
     for item in body.answers:
         q = question_map.get(item.question_id)
         if not q:
@@ -738,6 +816,8 @@ async def submit_ielts_assignment(
         elif q.question_type in OBJECTIVE_IELTS_TYPES and q.correct_answer_json is not None:
             is_correct = item.answer_json == q.correct_answer_json
             awarded_points = q.points if is_correct else Decimal("0.00")
+            total_objective_points += awarded_points
+            has_objective = True
 
         db.add(
             IeltsAnswer(
@@ -750,8 +830,13 @@ async def submit_ielts_assignment(
             )
         )
 
+    _apply_auto_grade_if_enabled(
+        assignment,
+        sub,
+        objective_points=total_objective_points if has_objective else None,
+    )
     await db.commit()
-    return {"submission_id": sub.id, "status": sub.status}
+    return {"submission_id": sub.id, "status": sub.status, "score": sub.score}
 
 
 @router.get("/assignments/{assignment_id}/submissions")
@@ -886,6 +971,313 @@ async def grade_submission(
     sub.graded_at = datetime.now(timezone.utc)
     await db.commit()
     return {"submission_id": sub.id, "score": sub.score, "status": sub.status}
+
+
+@router.get("/assignments/{assignment_id}/roster")
+async def get_assignment_roster(
+    assignment_id: uuid.UUID,
+    teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.ADMIN, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Returns ALL actively enrolled students in the assignment's group alongside their submission status
+    (not_submitted / submitted / graded), attempt count, score, and latest submission payload.
+    """
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, teacher, assignment.group_id, require_teach_access=True)
+    group = await db.get(StudyGroup, assignment.group_id)
+
+    enrollments = (
+        await db.scalars(
+            select(GroupEnrollment)
+            .options(selectinload(GroupEnrollment.student))
+            .where(
+                GroupEnrollment.group_id == assignment.group_id,
+                GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+            )
+        )
+    ).all()
+
+    subs = (
+        await db.scalars(
+            select(Submission)
+            .options(
+                selectinload(Submission.python_submission),
+                selectinload(Submission.ielts_answers),
+                selectinload(Submission.files).selectinload(SubmissionFile.media_asset),
+                selectinload(Submission.comments),
+            )
+            .where(Submission.assignment_id == assignment_id)
+            .order_by(Submission.attempt_number.asc(), Submission.created_at.asc())
+        )
+    ).all()
+
+    subs_by_student: dict[uuid.UUID, list[Submission]] = {}
+    for s in subs:
+        subs_by_student.setdefault(s.student_id, []).append(s)
+
+    roster_items = []
+    counts = {"total": 0, "not_submitted": 0, "submitted": 0, "graded": 0}
+    sorted_enrollments = sorted(
+        enrollments,
+        key=lambda e: (e.student.full_name.lower() if e.student else ""),
+    )
+
+    for en in sorted_enrollments:
+        student = en.student
+        if not student:
+            continue
+        student_subs = subs_by_student.get(en.student_id, [])
+        attempts = sum(1 for s in student_subs if s.attempt_number > 0)
+        latest = student_subs[-1] if student_subs else None
+
+        if latest is None:
+            row_status = "not_submitted"
+        elif latest.status == SubmissionStatus.GRADED or latest.score is not None:
+            row_status = "graded"
+        else:
+            row_status = "submitted"
+
+        counts["total"] += 1
+        counts[row_status] += 1
+
+        sub_payload = (
+            {
+                "id": latest.id,
+                "student_id": latest.student_id,
+                "status": latest.status,
+                "submitted_at": latest.submitted_at,
+                "score": latest.score,
+                "teacher_feedback": latest.teacher_feedback,
+                "graded_at": latest.graded_at,
+                "python_submission": (
+                    {
+                        "source_code": latest.python_submission.source_code,
+                        "stdout": latest.python_submission.stdout,
+                        "stderr": latest.python_submission.stderr,
+                        "execution_runtime": latest.python_submission.execution_runtime,
+                        "test_results_json": latest.python_submission.test_results_json,
+                        "results_source": "client_reported",
+                    }
+                    if latest.python_submission
+                    else None
+                ),
+                "ielts_answers": [
+                    {
+                        "question_id": a.question_id,
+                        "answer_json": a.answer_json,
+                        "word_count": a.word_count,
+                        "is_correct": a.is_correct,
+                        "awarded_points": a.awarded_points,
+                    }
+                    for a in latest.ielts_answers
+                ],
+                "files": [
+                    {
+                        "id": f.id,
+                        "filename": f.media_asset.original_filename,
+                        "size_bytes": f.media_asset.size_bytes,
+                    }
+                    for f in latest.files
+                    if f.media_asset
+                ],
+                "comments": [
+                    {
+                        "id": c.id,
+                        "author_id": c.author_id,
+                        "body": c.body,
+                        "created_at": c.created_at,
+                    }
+                    for c in latest.comments
+                ],
+            }
+            if latest
+            else None
+        )
+
+        roster_items.append({
+            "student_id": student.id,
+            "full_name": student.full_name,
+            "email": student.email,
+            "status": row_status,
+            "attempts": attempts,
+            "score": latest.score if latest else None,
+            "submitted_at": latest.submitted_at if latest else None,
+            "submission": sub_payload,
+        })
+
+    return {
+        "assignment": {
+            "id": assignment.id,
+            "group_id": assignment.group_id,
+            "group_name": group.name if group else "",
+            "title": assignment.title,
+            "assignment_type": assignment.assignment_type,
+            "max_score": assignment.max_score,
+            "due_at": assignment.due_at,
+            "grading_mode": (assignment.settings_json or {}).get("grading_mode", "manual"),
+        },
+        "counts": counts,
+        "students": roster_items,
+    }
+
+
+@router.post("/assignments/{assignment_id}/students/{student_id}/grade")
+async def grade_student_direct(
+    assignment_id: uuid.UUID,
+    student_id: uuid.UUID,
+    body: GradeSubmissionRequest,
+    teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.ADMIN, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Grades any actively enrolled student directly from the roster (even without a prior file upload)."""
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, teacher, assignment.group_id, require_teach_access=True)
+
+    if body.score < Decimal("0") or body.score > assignment.max_score:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Score must be between 0 and {assignment.max_score}",
+        )
+
+    enrolled = await db.scalar(
+        select(GroupEnrollment.id).where(
+            GroupEnrollment.group_id == assignment.group_id,
+            GroupEnrollment.student_id == student_id,
+            GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+        )
+    )
+    if not enrolled:
+        raise HTTPException(status_code=400, detail="Student is not actively enrolled in this group")
+
+    sub = await db.scalar(
+        select(Submission)
+        .where(Submission.assignment_id == assignment_id, Submission.student_id == student_id)
+        .order_by(Submission.attempt_number.desc())
+        .limit(1)
+    )
+    now = datetime.now(timezone.utc)
+    if not sub:
+        sub = Submission(
+            assignment_id=assignment_id,
+            student_id=student_id,
+            attempt_number=0,
+            status=SubmissionStatus.GRADED,
+        )
+        db.add(sub)
+        await db.flush()
+
+    sub.score = body.score
+    sub.teacher_feedback = sanitize_text(body.teacher_feedback, max_length=4000)
+    sub.status = SubmissionStatus.GRADED
+    sub.graded_by_id = teacher.id
+    sub.graded_at = now
+    await db.commit()
+    return {"submission_id": sub.id, "student_id": student_id, "score": sub.score, "status": sub.status}
+
+
+@router.post("/assignments/{assignment_id}/auto-grade")
+async def auto_grade_assignment(
+    assignment_id: uuid.UUID,
+    body: AutoGradeRequest,
+    teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.ADMIN, UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Batch auto-grading endpoint supporting two modes:
+      - objective: computes IELTS objective points per student's latest submission (capped at max_score)
+      - fixed_score: awards `body.score` (default `assignment.max_score`) to all submitted students
+    Optionally sets 0 for enrolled students who did not submit (`grade_missing_zero=True`).
+    """
+    assignment = await db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await ensure_group_access(db, teacher, assignment.group_id, require_teach_access=True)
+
+    fixed_score = body.score if body.score is not None else assignment.max_score
+    if body.mode == "fixed_score" and (fixed_score < Decimal("0") or fixed_score > assignment.max_score):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Score must be between 0 and {assignment.max_score}",
+        )
+
+    enrolled_ids = list(
+        (
+            await db.scalars(
+                select(GroupEnrollment.student_id).where(
+                    GroupEnrollment.group_id == assignment.group_id,
+                    GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+                )
+            )
+        ).all()
+    )
+
+    subs = (
+        await db.scalars(
+            select(Submission)
+            .options(selectinload(Submission.ielts_answers))
+            .where(Submission.assignment_id == assignment_id)
+            .order_by(Submission.attempt_number.asc())
+        )
+    ).all()
+    latest_by_student: dict[uuid.UUID, Submission] = {}
+    for s in subs:
+        latest_by_student[s.student_id] = s
+
+    now = datetime.now(timezone.utc)
+    feedback = sanitize_text(body.teacher_feedback, max_length=4000) or "Avtomatik baholandi"
+    graded_count = 0
+    missing_zero_count = 0
+
+    for sid in enrolled_ids:
+        sub = latest_by_student.get(sid)
+        if sub is None:
+            if body.grade_missing_zero:
+                db.add(
+                    Submission(
+                        assignment_id=assignment_id,
+                        student_id=sid,
+                        attempt_number=0,
+                        status=SubmissionStatus.GRADED,
+                        score=Decimal("0.00"),
+                        teacher_feedback="Topshiriq bajarilmagan (avtomatik 0 ball)",
+                        graded_by_id=teacher.id,
+                        graded_at=now,
+                    )
+                )
+                missing_zero_count += 1
+            continue
+
+        if sub.status == SubmissionStatus.GRADED and not body.overwrite_graded:
+            continue
+
+        if body.mode == "objective":
+            pts = sum(
+                (a.awarded_points or Decimal("0")) for a in sub.ielts_answers
+            )
+            computed = min(assignment.max_score, max(Decimal("0"), pts))
+        else:
+            computed = fixed_score
+
+        sub.score = computed
+        sub.status = SubmissionStatus.GRADED
+        sub.graded_by_id = teacher.id
+        sub.graded_at = now
+        if not sub.teacher_feedback:
+            sub.teacher_feedback = feedback
+        graded_count += 1
+
+    await db.commit()
+    return {
+        "assignment_id": assignment_id,
+        "mode": body.mode,
+        "graded_count": graded_count,
+        "missing_zero_count": missing_zero_count,
+    }
 
 
 @router.post("/submissions/{submission_id}/comments", status_code=status.HTTP_201_CREATED)

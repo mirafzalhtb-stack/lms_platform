@@ -414,7 +414,7 @@ export const GroupLessonBuilderPage: React.FC = () => {
               tab === "attendance" ? "bg-indigo-600 text-white" : "text-slate-600"
             }`}
           >
-            Davomat
+            Davomat & Faollik
           </button>
         </div>
       </div>
@@ -846,64 +846,129 @@ export const GroupLessonBuilderPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-base text-slate-900">
+                Topshiriqlar ro&apos;yxati ({assignments.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Har bir topshiriq bo&apos;yicha kim bajargani, kim bajarmagani va baholash usulini kuzating.
+              </p>
+            </div>
             <button
               onClick={() => setShowAssignmentModal(true)}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> New Assignment
+              <Plus className="w-4 h-4" /> Yangi topshiriq
             </button>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {assignments.map((a) => (
-              <div key={a.id} className="p-4 flex items-center justify-between gap-4">
-                <div>
-                  <div className="font-semibold text-sm text-slate-900">{a.title}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Type: <span className="font-medium uppercase">{a.assignment_type}</span> • Max Score:{" "}
-                    {a.max_score}
-                    {a.lesson_title && (
-                      <>
-                        {" "}
-                        • Dars: <span className="font-medium text-indigo-700">{a.lesson_title}</span> (
-                        {a.is_unlocked ? "Ochiq" : "Dars o'tilganda ochiladi"})
-                      </>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingAssignmentId(a.id);
-                      setShowAssignmentModal(true);
-                    }}
-                    className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                    title="Edit assignment"
-                  >
-                    <Pencil className="w-3.5 h-3.5" /> Edit
-                  </button>
-                  <Link
-                    to={`/teacher/assignments/${a.id}/submissions`}
-                    className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
-                  >
-                    <ClipboardCheck className="w-3.5 h-3.5" /> Review Submissions
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteAssignment(a.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                    title="Delete assignment"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-            {assignments.length === 0 && (
-              <div className="p-8 text-center text-sm text-slate-400">No assignments created yet.</div>
-            )}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3 w-12">T/R</th>
+                    <th className="px-4 py-3">Topshiriq nomi</th>
+                    <th className="px-4 py-3">Turi</th>
+                    <th className="px-4 py-3">Baholash usuli</th>
+                    <th className="px-4 py-3 text-center">Maks. ball</th>
+                    <th className="px-4 py-3">Muddati</th>
+                    <th className="px-4 py-3 text-center">Topshirgan / Baholangan</th>
+                    <th className="px-4 py-3 text-right">Natijalar & Amallar</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {assignments.map((a, idx) => (
+                    <tr key={a.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 text-slate-400 font-medium">{idx + 1}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{a.title}</div>
+                        {a.lesson_title && (
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            Dars: <span className="text-indigo-700 font-medium">{a.lesson_title}</span> (
+                            {a.is_unlocked ? "Ochiq" : "Dars o'tilganda ochiladi"})
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-semibold uppercase text-[10px] ${
+                            a.assignment_type === "ielts"
+                              ? "bg-blue-50 text-blue-700"
+                              : a.assignment_type === "python"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-indigo-50 text-indigo-700"
+                          }`}
+                        >
+                          {a.assignment_type === "file_upload" ? "Topshiriq" : a.assignment_type}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            a.grading_mode === "auto"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {a.grading_mode === "auto" ? "Avtomatik" : "Qo'lda (ishga qarab)"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-center font-semibold text-slate-800">
+                        {a.max_score}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap">
+                        {a.due_at ? new Date(a.due_at).toLocaleString() : "Muddatsiz"}
+                      </td>
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
+                        <span className="font-semibold text-indigo-700">{a.submitted_count ?? 0}</span>
+                        <span className="text-slate-400"> / {a.total_students ?? 0}</span>
+                        <div className="text-[10px] text-emerald-700">
+                          Baholangan: {a.graded_count ?? 0}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link
+                            to={`/teacher/assignments/${a.id}/submissions`}
+                            className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" /> Natijalarni ko&apos;rish
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAssignmentId(a.id);
+                              setShowAssignmentModal(true);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                            title="Tahrirlash"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteAssignment(a.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                            title="O'chirish"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {assignments.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">
+                        Hali topshiriq yaratilmagan.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

@@ -143,8 +143,43 @@ export interface AssignmentSummary {
   due_at: string | null;
   lesson_id: string | null;
   lesson_title?: string | null;
+  grading_mode?: "manual" | "auto";
   is_unlocked?: boolean;
   lock_reason?: string | null;
+  total_students?: number;
+  submitted_count?: number;
+  graded_count?: number;
+}
+
+export interface AssignmentRosterStudent {
+  student_id: string;
+  full_name: string;
+  email: string;
+  status: "not_submitted" | "submitted" | "graded";
+  attempts: number;
+  score: number | null;
+  submitted_at: string | null;
+  submission: SubmissionReviewItem | null;
+}
+
+export interface AssignmentRosterResponse {
+  assignment: {
+    id: string;
+    group_id: string;
+    group_name: string;
+    title: string;
+    assignment_type: AssignmentType;
+    max_score: number;
+    due_at: string | null;
+    grading_mode: "manual" | "auto";
+  };
+  counts: {
+    total: number;
+    not_submitted: number;
+    submitted: number;
+    graded: number;
+  };
+  students: AssignmentRosterStudent[];
 }
 
 export interface AvailableCourseLevelsDTO {
@@ -369,6 +404,7 @@ export interface GroupAttendanceRosterItem {
   full_name: string;
   email: string;
   status: AttendanceStatus | null;
+  activity_score?: number | null;
   note: string;
   stats: {
     present: number;
@@ -377,6 +413,11 @@ export interface GroupAttendanceRosterItem {
     absent: number;
     total: number;
     attendance_rate_pct: number | null;
+    avg_activity_score?: number | null;
+    activity_total_points?: number;
+    assignments_submitted?: number;
+    assignments_total?: number;
+    avg_assignment_score?: number | null;
   };
 }
 
@@ -395,6 +436,8 @@ export interface StudentAttendanceResponse {
     absent: number;
     total: number;
     attendance_rate_pct: number | null;
+    avg_activity_score?: number | null;
+    activity_total_points?: number;
   };
   records: Array<{
     id: string;
@@ -402,6 +445,7 @@ export interface StudentAttendanceResponse {
     group_name: string;
     session_date: string;
     status: AttendanceStatus;
+    activity_score?: number | null;
     note: string | null;
   }>;
 }
@@ -752,8 +796,41 @@ export const lmsApi = {
     const { data } = await apiClient.get<SubmissionReviewItem[]>(`/assignments/${assignmentId}/submissions`);
     return data;
   },
+  getAssignmentRoster: async (assignmentId: string) => {
+    const { data } = await apiClient.get<AssignmentRosterResponse>(`/assignments/${assignmentId}/roster`);
+    return data;
+  },
   gradeSubmission: async (submissionId: string, payload: { score: number; teacher_feedback: string }) => {
     const { data } = await apiClient.patch(`/submissions/${submissionId}/grade`, payload);
+    return data;
+  },
+  gradeStudentDirect: async (
+    assignmentId: string,
+    studentId: string,
+    payload: { score: number; teacher_feedback?: string }
+  ) => {
+    const { data } = await apiClient.post(
+      `/assignments/${assignmentId}/students/${studentId}/grade`,
+      payload
+    );
+    return data;
+  },
+  autoGradeAssignment: async (
+    assignmentId: string,
+    payload: {
+      mode: "objective" | "fixed_score";
+      score?: number | null;
+      grade_missing_zero?: boolean;
+      overwrite_graded?: boolean;
+      teacher_feedback?: string;
+    }
+  ) => {
+    const { data } = await apiClient.post<{
+      assignment_id: string;
+      mode: string;
+      graded_count: number;
+      missing_zero_count: number;
+    }>(`/assignments/${assignmentId}/auto-grade`, payload);
     return data;
   },
   addSubmissionComment: async (submissionId: string, body: string) => {
@@ -803,7 +880,12 @@ export const lmsApi = {
     groupId: string,
     payload: {
       session_date: string;
-      records: Array<{ student_id: string; status: AttendanceStatus; note?: string }>;
+      records: Array<{
+        student_id: string;
+        status: AttendanceStatus;
+        activity_score?: number | null;
+        note?: string;
+      }>;
     }
   ) => {
     const { data } = await apiClient.put(`/groups/${groupId}/attendance`, payload);

@@ -51,6 +51,8 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
   const [lessonId, setLessonId] = useState("");
+  const [gradingMode, setGradingMode] = useState<"manual" | "auto">("manual");
+  const [autoGradeScore, setAutoGradeScore] = useState<number>(100);
   const [maxScore, setMaxScore] = useState(100);
   const [dueAt, setDueAt] = useState("");
 
@@ -87,6 +89,12 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
         setInstructions(detail.instructions ?? "");
         setLessonId(detail.lesson_id ?? "");
         setMaxScore(Number(detail.max_score));
+        setGradingMode(detail.settings_json?.grading_mode === "auto" ? "auto" : "manual");
+        setAutoGradeScore(
+          detail.settings_json?.auto_grade_score !== undefined
+            ? Number(detail.settings_json.auto_grade_score)
+            : Number(detail.max_score)
+        );
         setDueAt(detail.due_at ? detail.due_at.slice(0, 16) : "");
 
         if (detail.python_config) {
@@ -136,18 +144,28 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
       due_at: dueAt ? new Date(dueAt).toISOString() : null,
     };
 
+    const baseSettings: Record<string, unknown> = {
+      grading_mode: gradingMode,
+      ...(gradingMode === "auto" && assignmentType !== "ielts"
+        ? { auto_grade_score: Math.min(maxScore, Math.max(0, autoGradeScore)) }
+        : {}),
+    };
+
     if (assignmentType === "file_upload") {
       payload.settings_json = {
+        ...baseSettings,
         allowed_extensions: [".pdf", ".docx", ".jpg", ".png"],
         max_files: 5,
       };
     } else if (assignmentType === "python") {
+      payload.settings_json = baseSettings;
       payload.python_config = {
         starter_code: starterCode,
         time_limit_ms: 5000,
         test_cases: testCases,
       };
     } else if (assignmentType === "ielts") {
+      payload.settings_json = baseSettings;
       payload.ielts_sections = [
         {
           title: sectionTitle,
@@ -314,6 +332,67 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     ))}
                 </select>
               </div>
+            </div>
+
+            {/* 2 Grading Modes Selector */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+              <div className="text-xs font-semibold text-slate-800">
+                Baholash usuli (2 xil usuldan birini tanlang):
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setGradingMode("manual")}
+                  className={`p-3 rounded-lg border text-left transition cursor-pointer ${
+                    gradingMode === "manual"
+                      ? "bg-indigo-50 border-indigo-400 ring-1 ring-indigo-200"
+                      : "bg-white border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-slate-900">
+                    1. Yuklagan ishiga qarab baholash (Qo&apos;lda)
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Ustoz talabaning fayli, kodi yoki javobini tekshirib ball qo&apos;yadi.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGradingMode("auto");
+                    setAutoGradeScore(maxScore);
+                  }}
+                  className={`p-3 rounded-lg border text-left transition cursor-pointer ${
+                    gradingMode === "auto"
+                      ? "bg-emerald-50 border-emerald-400 ring-1 ring-emerald-200"
+                      : "bg-white border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-slate-900">
+                    2. Avtomatik baholash
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {assignmentType === "ielts"
+                      ? "Test javoblariga qarab ball avtomatik hisoblanadi."
+                      : "Vazifa yuklanganda belgilangan ball avtomatik qo'yiladi (keyin tahrirlash mumkin)."}
+                  </div>
+                </button>
+              </div>
+              {gradingMode === "auto" && assignmentType !== "ielts" && (
+                <div className="flex items-center gap-2 pt-1">
+                  <label className="text-xs text-slate-600">Avtomatik beriladigan ball:</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={maxScore}
+                    step="0.5"
+                    value={autoGradeScore}
+                    onChange={(e) => setAutoGradeScore(Number(e.target.value))}
+                    className="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs bg-white"
+                  />
+                  <span className="text-[11px] text-slate-400">/ {maxScore} max</span>
+                </div>
+              )}
             </div>
 
             {assignmentType === "python" && (

@@ -10,9 +10,11 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.permissions import ensure_group_access, require_roles
+from app.models.assignment import Assignment
 from app.models.attendance import AttendanceRecord
 from app.models.enums import AttendanceStatus, EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment
+from app.models.submission import Submission
 from app.models.user import User
 
 router = APIRouter(tags=["Attendance / Davomat"])
@@ -21,6 +23,7 @@ router = APIRouter(tags=["Attendance / Davomat"])
 class AttendanceItemInput(BaseModel):
     student_id: uuid.UUID
     status: AttendanceStatus
+    activity_score: int | None = Field(default=None, ge=0, le=100)
     note: str | None = Field(default=None, max_length=255)
 
 
@@ -55,18 +58,49 @@ async def get_group_attendance(
         await db.scalars(select(AttendanceRecord).where(AttendanceRecord.group_id == group_id))
     ).all()
 
+    group_assignments = (
+        await db.scalars(
+            select(Assignment).where(
+                Assignment.group_id == group_id,
+                Assignment.is_published.is_(True),
+            )
+        )
+    ).all()
+    assignment_ids = [a.id for a in group_assignments]
+    group_submissions = (
+        (
+            await db.scalars(
+                select(Submission).where(Submission.assignment_id.in_(assignment_ids))
+            )
+        ).all()
+        if assignment_ids
+        else []
+    )
+    # Track per-student distinct submitted assignments and latest graded score per assignment
+    submitted_by_student: dict[uuid.UUID, set[uuid.UUID]] = {}
+    scores_by_student: dict[uuid.UUID, dict[uuid.UUID, float]] = {}
+    for s in sorted(group_submissions, key=lambda x: x.attempt_number):
+        if s.attempt_number > 0:
+            submitted_by_student.setdefault(s.student_id, set()).add(s.assignment_id)
+        if s.score is not None:
+            scores_by_student.setdefault(s.student_id, {})[s.assignment_id] = float(s.score)
+
     recorded_dates = sorted({r.session_date.isoformat() for r in all_records}, reverse=True)
     day_map = {r.student_id: r for r in all_records if r.session_date == target_date}
 
     stats_map: dict[uuid.UUID, dict[str, int]] = {}
+    activity_scores_map: dict[uuid.UUID, list[int]] = {}
     for r in all_records:
         bucket = stats_map.setdefault(
             r.student_id, {"present": 0, "late": 0, "excused": 0, "absent": 0, "total": 0}
         )
         bucket[r.status.value] += 1
         bucket["total"] += 1
+        if r.activity_score is not None:
+            activity_scores_map.setdefault(r.student_id, []).append(r.activity_score)
 
     roster = []
+    total_assignments = len(assignment_ids)
     for en in enrollments:
         rec = day_map.get(en.student_id)
         st = stats_map.get(
@@ -74,15 +108,28 @@ async def get_group_attendance(
         )
         attended = st["present"] + st["late"]
         rate = round((attended / st["total"]) * 100) if st["total"] > 0 else None
+        act_list = activity_scores_map.get(en.student_id, [])
+        avg_activity = round(sum(act_list) / len(act_list), 1) if act_list else None
+        sub_count = len(submitted_by_student.get(en.student_id, set()))
+        stu_scores = list(scores_by_student.get(en.student_id, {}).values())
+        avg_assignment_score = (
+            round(sum(stu_scores) / len(stu_scores), 1) if stu_scores else None
+        )
         roster.append({
             "student_id": en.student_id,
             "full_name": en.student.full_name,
             "email": en.student.email,
             "status": rec.status.value if rec else None,
+            "activity_score": rec.activity_score if rec else None,
             "note": rec.note if rec else "",
             "stats": {
                 **st,
                 "attendance_rate_pct": rate,
+                "avg_activity_score": avg_activity,
+                "activity_total_points": sum(act_list),
+                "assignments_submitted": sub_count,
+                "assignments_total": total_assignments,
+                "avg_assignment_score": avg_assignment_score,
             },
         })
 
@@ -144,6 +191,7 @@ async def save_group_attendance(
             )
             db.add(row)
         row.status = item.status
+        row.activity_score = item.activity_score
         row.note = item.note.strip() if item.note else None
         row.marked_by_id = current_user.id
 
@@ -165,13 +213,23 @@ async def get_my_attendance(
     )
     rows = (await db.scalars(stmt)).all()
     counts = {"present": 0, "late": 0, "excused": 0, "absent": 0}
+    act_scores: list[int] = []
     for r in rows:
         counts[r.status.value] += 1
+        if r.activity_score is not None:
+            act_scores.append(r.activity_score)
     total = len(rows)
     rate = round(((counts["present"] + counts["late"]) / total) * 100) if total > 0 else None
+    avg_act = round(sum(act_scores) / len(act_scores), 1) if act_scores else None
 
     return {
-        "summary": {**counts, "total": total, "attendance_rate_pct": rate},
+        "summary": {
+            **counts,
+            "total": total,
+            "attendance_rate_pct": rate,
+            "avg_activity_score": avg_act,
+            "activity_total_points": sum(act_scores),
+        },
         "records": [
             {
                 "id": r.id,
@@ -179,6 +237,7 @@ async def get_my_attendance(
                 "group_name": r.group.name if r.group else "",
                 "session_date": r.session_date.isoformat(),
                 "status": r.status.value,
+                "activity_score": r.activity_score,
                 "note": r.note,
             }
             for r in rows
