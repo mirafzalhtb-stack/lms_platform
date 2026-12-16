@@ -1,5 +1,6 @@
-# Caddy obtains and renews Let's Encrypt TLS certificates automatically for {$DOMAIN}.
-# Optional: add a global block with `email your@email.com` if you want ACME expiry alerts.
+{
+    email {$ACME_EMAIL}
+}
 
 {$DOMAIN} {
     encode zstd gzip

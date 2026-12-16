@@ -159,6 +159,7 @@ python3 -c "import secrets; print('SEED_ADMIN_PASSWORD=' + secrets.token_urlsafe
 Edit `/opt/lms/.env` (`nano /opt/lms/.env`) and set **all** required production values:
 - `ENVIRONMENT=production`
 - `DOMAIN=lms.yourdomain.com` (no `https://`, no trailing slash)
+- `ACME_EMAIL=admin@yourdomain.com` (for Let's Encrypt certificate expiry warnings)
 - `POSTGRES_USER=lms`
 - `POSTGRES_PASSWORD=<generated strong password>`
 - `POSTGRES_DB=lms_db`

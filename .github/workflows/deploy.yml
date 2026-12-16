@@ -75,6 +75,59 @@ jobs:
           npm ci
           npm run build
 
+      - name: Test Nginx real-IP and rate-limit rules
+        run: |
+          docker network create ci-nginx-test
+          docker run -d --name backend --network ci-nginx-test python:3.12-slim \
+            python -c "from http.server import BaseHTTPRequestHandler, HTTPServer
+          class H(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
+              def do_POST(self):
+                  self.send_response(401); self.end_headers(); self.wfile.write(b'unauth')
+              def log_message(self, *args): pass
+          HTTPServer(('0.0.0.0', 8000), H).serve_forever()"
+          docker run -d --name nginx-test --network ci-nginx-test \
+            -v "${{ github.workspace }}/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -p 18080:8080 nginxinc/nginx-unprivileged:1.27-alpine
+          sleep 2
+
+          # 1. 30 quick GET /api/v1/auth/me requests from one IP must NOT return 429
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: 203.0.113.10" http://127.0.0.1:18080/api/v1/auth/me)
+            if [ "$code" = "429" ]; then
+              echo "FAIL: /api/v1/auth/me returned 429 on request $i"
+              exit 1
+            fi
+          done
+          echo "PASS: 30 quick GET /api/v1/auth/me returned no 429"
+
+          # 2. Rapid POST /api/v1/auth/login from one IP MUST hit 429 after burst (1 + 10 = 11)
+          got_429=0
+          for i in $(seq 1 15); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "X-Forwarded-For: 203.0.113.10" http://127.0.0.1:18080/api/v1/auth/login)
+            if [ "$code" = "429" ]; then
+              got_429=1
+              break
+            fi
+          done
+          if [ "$got_429" != "1" ]; then
+            echo "FAIL: POST /api/v1/auth/login did not return 429 after burst"
+            exit 1
+          fi
+          echo "PASS: POST /api/v1/auth/login returned 429 after burst"
+
+          # 3. A different client IP behind Caddy must NOT share the first IP's limit
+          other_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "X-Forwarded-For: 203.0.113.99" http://127.0.0.1:18080/api/v1/auth/login)
+          if [ "$other_code" = "429" ]; then
+            echo "FAIL: Second IP shared rate limit with first IP"
+            exit 1
+          fi
+          echo "PASS: Per-client real IP isolation verified (HTTP $other_code)"
+
+          docker rm -f nginx-test backend >/dev/null 2>&1 || true
+          docker network rm ci-nginx-test >/dev/null 2>&1 || true
+
   deploy:
     name: Deploy to Oracle Cloud ARM64 VM
     needs: test
