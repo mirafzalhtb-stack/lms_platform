@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   CreditCard,
+  Download,
   Eye,
   FileSpreadsheet,
   Lock,
@@ -17,6 +18,7 @@ import {
 import { getApiErrorMessage } from "../../api/client";
 import {
   paymentsApi,
+  type ImportedCredentialItem,
   type PaymentOverviewItem,
   type PaymentReceiptItem,
   type PaymentSettingsDTO,
@@ -58,8 +60,7 @@ export const PaymentsPanel: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   const [crmSyncing, setCrmSyncing] = useState(false);
   const [crmResult, setCrmResult] = useState<Record<string, number> | null>(null);
-  const [defaultTeacherPw, setDefaultTeacherPw] = useState("Teacher123!");
-  const [defaultStudentPw, setDefaultStudentPw] = useState("Student123!");
+  const [crmCredentials, setCrmCredentials] = useState<ImportedCredentialItem[]>([]);
   const [importAttendance, setImportAttendance] = useState(true);
   const [importPayments, setImportPayments] = useState(true);
 
@@ -138,12 +139,11 @@ export const PaymentsPanel: React.FC = () => {
     try {
       const res = await paymentsApi.syncFullCrmSheet({
         sheet_url: settings.google_sheet_url || undefined,
-        default_teacher_password: defaultTeacherPw,
-        default_student_password: defaultStudentPw,
         import_attendance: importAttendance,
         import_payments: importPayments,
       });
       setCrmResult(res.counts);
+      setCrmCredentials(res.imported_credentials ?? []);
       notify(
         `CRM Google Sheets to'liq import qilindi! (${res.counts.students} talaba, ${res.counts.groups} guruh, ${res.counts.payments} to'lov)`,
         "success"
@@ -154,6 +154,31 @@ export const PaymentsPanel: React.FC = () => {
     } finally {
       setCrmSyncing(false);
     }
+  };
+
+  const handleDownloadCredentialsCsv = () => {
+    if (crmCredentials.length === 0) return;
+    const escapeCell = (val: string) => `"${val.replace(/"/g, '""')}"`;
+    const headers = ["F.I.Sh", "Login", "Rol", "Parol turi", "Tasodifiy parol"];
+    const rows = crmCredentials.map((item) => [
+      item.full_name,
+      item.login,
+      item.role,
+      item.password_type === "random" ? "random password" : "initial password",
+      item.random_password ?? "",
+    ]);
+    const csv =
+      "\uFEFF" +
+      [headers, ...rows].map((row) => row.map((cell) => escapeCell(cell)).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `crm-import-credentials-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleSyncSheet = async () => {
@@ -341,27 +366,12 @@ export const PaymentsPanel: React.FC = () => {
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
             />
           </div>
-          <div>
-            <label className="block text-[11px] text-slate-500 mb-1">
-              Yangi ustozlar uchun boshlang&apos;ich parol
-            </label>
-            <input
-              value={defaultTeacherPw}
-              onChange={(e) => setDefaultTeacherPw(e.target.value)}
-              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-mono"
-            />
+          <div className="md:col-span-2 text-xs text-slate-600 bg-white/80 border border-slate-200 rounded-lg px-3 py-2">
+            Yangi foydalanuvchilar uchun parol avtomatik yaratiladi: Familiya + Ism bosh harflari +
+            telefon raqamining oxirgi 9 raqami (14 kun ichida o&apos;zgartirilishi shart). Mavjud
+            foydalanuvchilar paroli o&apos;zgartirilmaydi.
           </div>
-          <div>
-            <label className="block text-[11px] text-slate-500 mb-1">
-              Yangi talabalar uchun boshlang&apos;ich parol
-            </label>
-            <input
-              value={defaultStudentPw}
-              onChange={(e) => setDefaultStudentPw(e.target.value)}
-              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-mono"
-            />
-          </div>
-          <div className="flex items-end gap-4 pb-1.5 text-xs text-slate-700">
+          <div className="flex items-center gap-4 text-xs text-slate-700">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -389,6 +399,60 @@ export const PaymentsPanel: React.FC = () => {
                 <div className="text-[10px] uppercase text-slate-500">{k}</div>
               </div>
             ))}
+          </div>
+        )}
+
+        {crmCredentials.length > 0 && (
+          <div className="bg-white border border-indigo-200 rounded-xl overflow-hidden mt-3">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/50">
+              <div className="text-xs font-semibold text-slate-900">
+                Yangi import qilingan foydalanuvchilar ({crmCredentials.length})
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadCredentialsCsv}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV yuklab olish
+              </button>
+            </div>
+            <div className="overflow-x-auto max-h-64 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th className="px-3 py-2">F.I.Sh</th>
+                    <th className="px-3 py-2">Login</th>
+                    <th className="px-3 py-2">Parol</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {crmCredentials.map((cred) => (
+                    <tr key={cred.login}>
+                      <td className="px-3 py-2 font-medium text-slate-900">{cred.full_name}</td>
+                      <td className="px-3 py-2 font-mono text-slate-700">{cred.login}</td>
+                      <td className="px-3 py-2">
+                        {cred.password_type === "random" ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                              random password
+                            </span>
+                            {cred.random_password && (
+                              <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-900 font-mono select-all">
+                                {cred.random_password}
+                              </code>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-medium">
+                            initial password
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

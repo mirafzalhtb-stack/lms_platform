@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -21,7 +21,11 @@ from app.core.permissions import (
 )
 from app.core.sanitize import safe_download_filename, sanitize_text
 from app.core.security import create_media_token, decode_token
-from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
+from app.core.storage import (
+    get_storage_provider,
+    inspect_upload_metadata,
+    stream_and_save_upload,
+)
 from app.models.enums import MaterialType, UserRole
 from app.models.lesson import Lesson, LessonMaterial, MediaAsset, VideoReminderQuestion
 from app.models.user import User
@@ -32,7 +36,6 @@ settings = get_settings()
 YOUTUBE_ID_RE = re.compile(
     r"(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})"
 )
-RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 class YouTubeMaterialCreate(BaseModel):
@@ -74,8 +77,7 @@ async def upload_lesson_material(
         require_teach_access=True,
         override_group_id=override_group_id,
     )
-    data, material_type, ext, mime_type, sha256 = await validate_and_read_upload(file)
-
+    material_type, _, _, _ = inspect_upload_metadata(file)
     effective_group_id = lesson.group_id or override_group_id
     if material_type == MaterialType.SERVER_VIDEO and effective_group_id is not None:
         await ensure_group_feature_enabled(db, current_user, effective_group_id, "server_video_upload_enabled")
@@ -86,18 +88,17 @@ async def upload_lesson_material(
         if effective_group_id
         else f"modules/{lesson.course_module_id}/lessons/{lesson.id}"
     )
-    storage_key = build_storage_key(scope_prefix, ext)
-    await storage.save(storage_key, data, mime_type)
+    stored = await stream_and_save_upload(file, storage, scope_prefix)
 
     asset = MediaAsset(
         uploaded_by_id=current_user.id,
         storage_backend=storage.backend,
-        storage_key=storage_key,
-        original_filename=file.filename or f"file{ext}",
-        mime_type=mime_type,
-        file_extension=ext,
-        size_bytes=len(data),
-        sha256_checksum=sha256,
+        storage_key=stored.storage_key,
+        original_filename=file.filename or f"file{stored.extension}",
+        mime_type=stored.mime_type,
+        file_extension=stored.extension,
+        size_bytes=stored.size_bytes,
+        sha256_checksum=stored.sha256_checksum,
     )
     db.add(asset)
     await db.flush()
@@ -107,9 +108,9 @@ async def upload_lesson_material(
         override_group_id=override_group_id if lesson.course_module_id else None,
         title=title,
         description=description,
-        material_type=material_type,
+        material_type=stored.material_type,
         media_asset_id=asset.id,
-        is_downloadable=(material_type != MaterialType.HTML_PRESENTATION),
+        is_downloadable=(stored.material_type != MaterialType.HTML_PRESENTATION),
     )
     db.add(material)
     await db.commit()
@@ -256,45 +257,17 @@ async def get_material_file_content(
         raise HTTPException(status_code=401, detail="Missing authentication token")
 
     storage = get_storage_provider()
-    content = await storage.read(material.media_asset.storage_key)
-    total_size = len(content)
     base_headers = {
         "Content-Disposition": f'inline; filename="{safe_download_filename(material.media_asset.original_filename)}"',
         "Content-Security-Policy": "default-src 'none'; media-src 'self'; img-src 'self'; sandbox",
-        "Accept-Ranges": "bytes",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=300",
     }
-
-    # Support HTTP 206 Partial Content for HTML5 <video> seeking
-    if range_header:
-        match = RANGE_HEADER_RE.match(range_header.strip())
-        if match:
-            start_str, end_str = match.groups()
-            start = int(start_str) if start_str else 0
-            end = int(end_str) if end_str else total_size - 1
-            if start >= total_size or end < start:
-                raise HTTPException(
-                    status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
-                    headers={"Content-Range": f"bytes */{total_size}"},
-                )
-            end = min(end, total_size - 1)
-            chunk = content[start : end + 1]
-            return Response(
-                content=chunk,
-                status_code=status.HTTP_206_PARTIAL_CONTENT,
-                media_type=material.media_asset.mime_type,
-                headers={
-                    **base_headers,
-                    "Content-Range": f"bytes {start}-{end}/{total_size}",
-                    "Content-Length": str(len(chunk)),
-                },
-            )
-
-    return Response(
-        content=content,
+    return storage.build_download_response(
+        material.media_asset.storage_key,
         media_type=material.media_asset.mime_type,
-        headers={**base_headers, "Content-Length": str(total_size)},
+        headers=base_headers,
+        range_header=range_header,
     )
 
 

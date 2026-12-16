@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.core.sanitize import sanitize_text
-from app.core.security import hash_password
+from app.core.security import INITIAL_PASSWORD_VALIDITY_DAYS, build_initial_password, hash_password
 
 logger = logging.getLogger("lms.crm_sync")
 crm_sync_lock = asyncio.Lock()
@@ -190,8 +190,6 @@ async def import_full_crm_workbook(
     xlsx_bytes: bytes,
     *,
     admin_id: uuid.UUID | None = None,
-    default_teacher_password: str = "Teacher123!",
-    default_student_password: str = "Student123!",
     import_attendance: bool = True,
     import_payments: bool = True,
 ) -> dict[str, Any]:
@@ -322,8 +320,9 @@ async def import_full_crm_workbook(
         if tid and login_val:
             teacher_logins[tid] = login_val
 
-    teacher_pw_hash = hash_password(default_teacher_password)
-    student_pw_hash = hash_password(default_student_password)
+    now_utc = datetime.now(timezone.utc)
+    initial_expiry = now_utc + timedelta(days=INITIAL_PASSWORD_VALIDITY_DAYS)
+    imported_credentials: list[dict[str, Any]] = []
 
     # 3. Oqituvchilar -> Teachers (including soft-delete deactivation)
     for row in _read_sheet_rows(wb, "Oqituvchilar"):
@@ -335,25 +334,40 @@ async def import_full_crm_workbook(
         name = sanitize_text(str(row.get("F.I.Sh") or ""), max_length=150)
         if not tid or not name:
             continue
+        phone_str = sanitize_text(str(row.get("Telefon") or ""), max_length=40)
         is_active = str(row.get("Holat") or "faol").strip().lower() == "faol"
         user = user_by_id.get(tid)
         if not user:
-            email = _make_unique_email("teacher", teacher_logins.get(tid), row.get("Telefon"), tid, taken_emails)
+            email = _make_unique_email("teacher", teacher_logins.get(tid), phone_str, tid, taken_emails)
+            initial_pwd, is_random = build_initial_password(name, phone_str)
             user = User(
                 id=tid,
                 email=email,
-                password_hash=teacher_pw_hash,
+                password_hash=hash_password(initial_pwd),
                 full_name=name,
+                phone=phone_str,
                 role=UserRole.TEACHER,
                 is_active=is_active,
+                must_change_password=True,
+                initial_password_expires_at=initial_expiry,
                 created_by_id=admin_id,
             )
             db.add(user)
             user_by_id[tid] = user
             db.add(TeacherFeaturePermission(teacher_id=tid, updated_by_id=admin_id))
+            imported_credentials.append({
+                "full_name": name,
+                "login": email,
+                "role": UserRole.TEACHER.value,
+                "password_type": "random" if is_random else "initial",
+                "random_password": initial_pwd if is_random else None,
+            })
         else:
+            # Never overwrite passwords of existing users
             user.full_name = name
             user.is_active = is_active
+            if phone_str:
+                user.phone = phone_str
         counts["teachers"] += 1
 
     # 4. Oquvchilar -> Students (including soft-delete deactivation)
@@ -366,24 +380,39 @@ async def import_full_crm_workbook(
         name = sanitize_text(str(row.get("F.I.Sh") or ""), max_length=150)
         if not sid or not name:
             continue
+        phone_str = sanitize_text(str(row.get("Telefon") or ""), max_length=40)
         is_active = str(row.get("Holat") or "faol").strip().lower() == "faol"
         user = user_by_id.get(sid)
         if not user:
-            email = _make_unique_email("student", None, row.get("Telefon"), sid, taken_emails)
+            email = _make_unique_email("student", None, phone_str, sid, taken_emails)
+            initial_pwd, is_random = build_initial_password(name, phone_str)
             user = User(
                 id=sid,
                 email=email,
-                password_hash=student_pw_hash,
+                password_hash=hash_password(initial_pwd),
                 full_name=name,
+                phone=phone_str,
                 role=UserRole.STUDENT,
                 is_active=is_active,
+                must_change_password=True,
+                initial_password_expires_at=initial_expiry,
                 created_by_id=admin_id,
             )
             db.add(user)
             user_by_id[sid] = user
+            imported_credentials.append({
+                "full_name": name,
+                "login": email,
+                "role": UserRole.STUDENT.value,
+                "password_type": "random" if is_random else "initial",
+                "random_password": initial_pwd if is_random else None,
+            })
         else:
+            # Never overwrite passwords of existing users
             user.full_name = name
             user.is_active = is_active
+            if phone_str:
+                user.phone = phone_str
         counts["students"] += 1
 
     await db.flush()
@@ -638,6 +667,7 @@ async def import_full_crm_workbook(
 
     settings = await get_or_create_payment_settings(db)
     settings.last_synced_at = datetime.now(timezone.utc)
+    # Never store plain passwords in DB (only aggregate counts)
     settings.last_sync_summary = {"crm_full_import": counts}
     settings.last_sync_error = None
 
@@ -646,8 +676,7 @@ async def import_full_crm_workbook(
     return {
         "status": "imported",
         "counts": counts,
-        "default_teacher_password": default_teacher_password,
-        "default_student_password": default_student_password,
+        "imported_credentials": imported_credentials,
     }
 
 

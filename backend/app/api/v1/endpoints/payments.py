@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -15,7 +16,7 @@ from sqlalchemy.orm import selectinload
 from app.core.database import get_db
 from app.core.permissions import get_current_user, require_roles
 from app.core.sanitize import safe_download_filename, sanitize_text, validate_http_url
-from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
+from app.core.storage import get_storage_provider, stream_and_save_upload
 from app.models.enums import (
     AccessOverride,
     EnrollmentStatus,
@@ -44,6 +45,10 @@ from app.services.payment_service import (
 )
 
 router = APIRouter(tags=["Payments, Receipts & Blocking"])
+webhook_logger = logging.getLogger("lms.payments.webhook")
+
+MAX_WEBHOOK_BODY_BYTES = 16 * 1024  # 16 KB
+MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 class PaymentSettingsUpdate(BaseModel):
@@ -82,8 +87,6 @@ class GoogleSheetSyncRequest(BaseModel):
 
 class FullCrmSheetSyncRequest(BaseModel):
     sheet_url: str | None = None
-    default_teacher_password: str = Field(default="Teacher123!", min_length=8, max_length=64)
-    default_student_password: str = Field(default="Student123!", min_length=8, max_length=64)
     import_attendance: bool = True
     import_payments: bool = True
 
@@ -289,8 +292,6 @@ async def sync_full_crm_from_google_sheet(
                 db,
                 xlsx_bytes,
                 admin_id=actor.id,
-                default_teacher_password=body.default_teacher_password,
-                default_student_password=body.default_student_password,
                 import_attendance=body.import_attendance,
                 import_payments=body.import_payments,
             )
@@ -337,7 +338,15 @@ async def import_payments_csv(
     db: AsyncSession = Depends(get_db),
 ):
     settings = await get_or_create_payment_settings(db)
-    raw = await file.read()
+    chunks = bytearray()
+    while True:
+        chunk = await file.read(256 * 1024)
+        if not chunk:
+            break
+        chunks.extend(chunk)
+        if len(chunks) > MAX_CSV_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="CSV file too large (max 5 MB)")
+    raw = bytes(chunks)
     try:
         csv_text = raw.decode("utf-8-sig")
         return await sync_payments_from_csv(
@@ -399,6 +408,7 @@ async def list_payment_receipts(
 @router.get("/payments/receipts/{receipt_id}/file")
 async def get_receipt_file(
     receipt_id: uuid.UUID,
+    range_header: str | None = Header(default=None, alias="Range"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -414,16 +424,16 @@ async def get_receipt_file(
         raise HTTPException(status_code=403, detail="Access denied")
 
     storage = get_storage_provider()
-    data = await storage.read(sub.receipt_asset.storage_key)
     safe_name = safe_download_filename(sub.receipt_asset.original_filename, fallback="receipt")
-    return Response(
-        content=data,
+    return storage.build_download_response(
+        sub.receipt_asset.storage_key,
         media_type=sub.receipt_asset.mime_type,
         headers={
             "Content-Disposition": f'inline; filename="{safe_name}"',
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
         },
+        range_header=range_header,
     )
 
 
@@ -527,21 +537,22 @@ async def submit_student_payment_receipt(
     asset_id: uuid.UUID | None = None
 
     if receipt_file and receipt_file.filename:
-        data, _, ext, mime_type, sha256 = await validate_and_read_upload(
-            receipt_file, allowed_types={MaterialType.IMAGE, MaterialType.PDF}
-        )
         storage = get_storage_provider()
-        key = build_storage_key(f"receipts/{billing_month}/{student.id}", ext)
-        await storage.save(key, data, mime_type)
+        stored = await stream_and_save_upload(
+            receipt_file,
+            storage,
+            f"receipts/{billing_month}/{student.id}",
+            allowed_types={MaterialType.IMAGE, MaterialType.PDF},
+        )
         asset = MediaAsset(
             uploaded_by_id=student.id,
             storage_backend=storage.backend,
-            storage_key=key,
+            storage_key=stored.storage_key,
             original_filename=receipt_file.filename,
-            mime_type=mime_type,
-            file_extension=ext,
-            size_bytes=len(data),
-            sha256_checksum=sha256,
+            mime_type=stored.mime_type,
+            file_extension=stored.extension,
+            size_bytes=stored.size_bytes,
+            sha256_checksum=stored.sha256_checksum,
         )
         db.add(asset)
         await db.flush()
@@ -567,20 +578,75 @@ async def submit_student_payment_receipt(
 
 @router.post("/webhooks/payments")
 async def receive_payment_webhook(
-    body: PaymentWebhookRequest,
+    request: Request,
     x_payment_secret: str | None = Header(default=None, alias="X-Payment-Secret"),
     db: AsyncSession = Depends(get_db),
 ):
+    client_ip = (
+        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_WEBHOOK_BODY_BYTES:
+                webhook_logger.warning(
+                    "Payment webhook rejected: payload too large (content-length=%s, ip=%s)",
+                    content_length,
+                    client_ip,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Webhook payload too large",
+                )
+        except ValueError:
+            pass
+
+    raw_body = bytearray()
+    async for chunk in request.stream():
+        raw_body.extend(chunk)
+        if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
+            webhook_logger.warning(
+                "Payment webhook rejected: streamed payload exceeded %d bytes (ip=%s)",
+                MAX_WEBHOOK_BODY_BYTES,
+                client_ip,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Webhook payload too large",
+            )
+
     settings = await get_or_create_payment_settings(db)
     if not settings.webhook_secret or not x_payment_secret or not secrets.compare_digest(
         settings.webhook_secret, x_payment_secret
     ):
+        webhook_logger.warning(
+            "Payment webhook rejected: invalid secret (bytes=%d, ip=%s)",
+            len(raw_body),
+            client_ip,
+        )
         raise HTTPException(status_code=401, detail="Invalid X-Payment-Secret header")
+
+    try:
+        body = PaymentWebhookRequest.model_validate_json(bytes(raw_body))
+    except ValidationError as exc:
+        webhook_logger.warning(
+            "Payment webhook rejected: invalid schema (bytes=%d, ip=%s)",
+            len(raw_body),
+            client_ip,
+        )
+        raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
     student = await db.scalar(
         select(User).where(User.email == body.student_email.strip().lower(), User.role == UserRole.STUDENT)
     )
     if not student:
+        webhook_logger.warning(
+            "Payment webhook rejected: student not found (ref=%s, ip=%s)",
+            body.reference_id,
+            client_ip,
+        )
         raise HTTPException(status_code=404, detail="Student not found by email")
 
     group_id: uuid.UUID | None = None
@@ -610,6 +676,14 @@ async def receive_payment_webhook(
         record.paid_at = datetime.now(timezone.utc)
 
     await db.commit()
+    webhook_logger.info(
+        "Payment webhook processed: student_id=%s month=%s status=%s ref=%s ip=%s",
+        student.id,
+        month,
+        record.status.value,
+        body.reference_id,
+        client_ip,
+    )
     return {
         "status": "processed",
         "student_email": student.email,

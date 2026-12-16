@@ -18,7 +18,8 @@ export const LoginPage: React.FC = () => {
     setSubmitting(true);
     try {
       const user = await login(email, password);
-      if (user.role === "super_admin" || user.role === "admin") navigate("/admin");
+      if (user.must_change_password) navigate("/change-password");
+      else if (user.role === "super_admin" || user.role === "admin") navigate("/admin");
       else if (user.role === "teacher") navigate("/teacher");
       else navigate("/student");
     } catch (err) {
@@ -85,6 +86,11 @@ export const LoginPage: React.FC = () => {
           >
             {submitting ? "Signing in..." : "Sign in"}
           </button>
+
+          <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
+            Boshlang&apos;ich parol: Familiya va ism bosh harflari + telefon raqamingizning oxirgi 9
+            raqami (masalan: Ks901234567)
+          </p>
         </form>
       </div>
     </div>

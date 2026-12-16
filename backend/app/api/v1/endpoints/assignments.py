@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,7 +19,7 @@ from app.core.permissions import (
     require_roles,
 )
 from app.core.sanitize import safe_download_filename, sanitize_text
-from app.core.storage import build_storage_key, get_storage_provider, validate_and_read_upload
+from app.core.storage import get_storage_provider, stream_and_save_upload
 from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
 from app.models.enums import (
     AssignmentType,
@@ -41,6 +41,9 @@ from app.models.user import User
 
 router = APIRouter(tags=["Assignments & Submissions"])
 
+MAX_HOMEWORK_FILES_PER_SUBMISSION = 5
+MAX_SUBMISSIONS_PER_ASSIGNMENT = 10
+
 OBJECTIVE_IELTS_TYPES = {
     IeltsQuestionType.MULTIPLE_CHOICE,
     IeltsQuestionType.TRUE_FALSE_NOT_GIVEN,
@@ -49,6 +52,49 @@ OBJECTIVE_IELTS_TYPES = {
     IeltsQuestionType.GAP_FILL,
     IeltsQuestionType.SUMMARY_COMPLETION,
 }
+
+
+def _ensure_student_can_open_assignment(assignment: Assignment) -> None:
+    if not assignment.is_published:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assignment is not published yet",
+        )
+
+
+def _is_past_due(assignment: Assignment) -> bool:
+    if assignment.due_at is None:
+        return False
+    due = assignment.due_at
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) > due
+
+
+def _ensure_student_can_submit_assignment(assignment: Assignment) -> None:
+    _ensure_student_can_open_assignment(assignment)
+    allow_late = bool((assignment.settings_json or {}).get("allow_late_submission", False))
+    if _is_past_due(assignment) and not allow_late:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assignment due date has passed and late submissions are not allowed",
+        )
+
+
+def _can_reveal_ielts_results(assignment: Assignment, sub: Submission) -> bool:
+    if sub.status == SubmissionStatus.GRADED:
+        return True
+    if bool((assignment.settings_json or {}).get("results_published", False)):
+        return True
+    return _is_past_due(assignment)
+
+
+def _tag_client_reported_test_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    tagged: list[dict[str, Any]] = []
+    for item in results:
+        if isinstance(item, dict):
+            tagged.append({**item, "source": "client_reported", "client_reported": True})
+    return tagged
 
 
 class PythonConfigInput(BaseModel):
@@ -217,12 +263,14 @@ async def get_assignment_detail(
 
     await ensure_group_access(db, current_user, assignment.group_id)
     is_student = current_user.role == UserRole.STUDENT
+    if is_student:
+        _ensure_student_can_open_assignment(assignment)
 
     python_payload = None
     if assignment.python_config:
         visible_tests = [
             tc for tc in assignment.python_config.test_cases
-            if not (is_student and tc.get("is_hidden"))
+            if not (is_student and isinstance(tc, dict) and tc.get("is_hidden"))
         ]
         python_payload = {
             "starter_code": assignment.python_config.starter_code,
@@ -352,6 +400,7 @@ async def get_my_submission(
     if not assignment:
         raise HTTPException(status_code=404, detail="Assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
+    _ensure_student_can_open_assignment(assignment)
 
     stmt = (
         select(Submission)
@@ -369,6 +418,7 @@ async def get_my_submission(
     if not sub:
         return None
 
+    reveal_ielts = _can_reveal_ielts_results(assignment, sub)
     return {
         "id": sub.id,
         "attempt_number": sub.attempt_number,
@@ -377,6 +427,7 @@ async def get_my_submission(
         "score": sub.score,
         "teacher_feedback": sub.teacher_feedback,
         "graded_at": sub.graded_at,
+        "results_visible": reveal_ielts,
         "python_submission": (
             {
                 "source_code": sub.python_submission.source_code,
@@ -384,6 +435,7 @@ async def get_my_submission(
                 "stderr": sub.python_submission.stderr,
                 "execution_runtime": sub.python_submission.execution_runtime,
                 "test_results_json": sub.python_submission.test_results_json,
+                "results_source": "client_reported",
             }
             if sub.python_submission
             else None
@@ -393,8 +445,8 @@ async def get_my_submission(
                 "question_id": a.question_id,
                 "answer_json": a.answer_json,
                 "word_count": a.word_count,
-                "is_correct": a.is_correct,
-                "awarded_points": a.awarded_points,
+                "is_correct": a.is_correct if reveal_ielts else None,
+                "awarded_points": a.awarded_points if reveal_ielts else None,
                 "teacher_note": a.teacher_note,
             }
             for a in sub.ielts_answers
@@ -421,6 +473,30 @@ async def submit_file_assignment(
     if not assignment or assignment.assignment_type != AssignmentType.FILE_UPLOAD:
         raise HTTPException(status_code=404, detail="File upload assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
+    _ensure_student_can_submit_assignment(assignment)
+
+    if not files:
+        raise HTTPException(status_code=400, detail="At least one file is required")
+    if len(files) > MAX_HOMEWORK_FILES_PER_SUBMISSION:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Maximum {MAX_HOMEWORK_FILES_PER_SUBMISSION} files allowed per submission",
+        )
+
+    existing_count = (
+        await db.scalar(
+            select(func.count(Submission.id)).where(
+                Submission.assignment_id == assignment.id,
+                Submission.student_id == student.id,
+            )
+        )
+        or 0
+    )
+    if existing_count >= MAX_SUBMISSIONS_PER_ASSIGNMENT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Maximum {MAX_SUBMISSIONS_PER_ASSIGNMENT} submissions allowed per assignment",
+        )
 
     next_attempt = (
         await db.scalar(
@@ -443,23 +519,33 @@ async def submit_file_assignment(
 
     storage = get_storage_provider()
     allowed = {MaterialType.PDF, MaterialType.DOCX, MaterialType.IMAGE}
-    for file in files:
-        data, _, ext, mime_type, sha256 = await validate_and_read_upload(file, allowed_types=allowed)
-        key = build_storage_key(f"submissions/{assignment.id}/{student.id}", ext)
-        await storage.save(key, data, mime_type)
-        asset = MediaAsset(
-            uploaded_by_id=student.id,
-            storage_backend=storage.backend,
-            storage_key=key,
-            original_filename=file.filename or f"homework{ext}",
-            mime_type=mime_type,
-            file_extension=ext,
-            size_bytes=len(data),
-            sha256_checksum=sha256,
-        )
-        db.add(asset)
-        await db.flush()
-        db.add(SubmissionFile(submission_id=sub.id, media_asset_id=asset.id))
+    saved_keys: list[str] = []
+    try:
+        for file in files:
+            stored = await stream_and_save_upload(
+                file,
+                storage,
+                f"submissions/{assignment.id}/{student.id}",
+                allowed_types=allowed,
+            )
+            saved_keys.append(stored.storage_key)
+            asset = MediaAsset(
+                uploaded_by_id=student.id,
+                storage_backend=storage.backend,
+                storage_key=stored.storage_key,
+                original_filename=file.filename or f"homework{stored.extension}",
+                mime_type=stored.mime_type,
+                file_extension=stored.extension,
+                size_bytes=stored.size_bytes,
+                sha256_checksum=stored.sha256_checksum,
+            )
+            db.add(asset)
+            await db.flush()
+            db.add(SubmissionFile(submission_id=sub.id, media_asset_id=asset.id))
+    except Exception:
+        for saved_key in saved_keys:
+            await storage.delete(saved_key)
+        raise
 
     await db.commit()
     return {"submission_id": sub.id, "status": sub.status, "file_count": len(files)}
@@ -476,6 +562,22 @@ async def submit_python_assignment(
     if not assignment or assignment.assignment_type != AssignmentType.PYTHON:
         raise HTTPException(status_code=404, detail="Python assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
+    _ensure_student_can_submit_assignment(assignment)
+
+    existing_count = (
+        await db.scalar(
+            select(func.count(Submission.id)).where(
+                Submission.assignment_id == assignment.id,
+                Submission.student_id == student.id,
+            )
+        )
+        or 0
+    )
+    if existing_count >= MAX_SUBMISSIONS_PER_ASSIGNMENT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Maximum {MAX_SUBMISSIONS_PER_ASSIGNMENT} submissions allowed per assignment",
+        )
 
     next_attempt = (
         await db.scalar(
@@ -495,7 +597,10 @@ async def submit_python_assignment(
     )
     db.add(sub)
     await db.flush()
-    db.add(PythonSubmission(submission_id=sub.id, **body.model_dump()))
+    payload = body.model_dump()
+    payload["execution_runtime"] = PythonRuntime.PYODIDE
+    payload["test_results_json"] = _tag_client_reported_test_results(body.test_results_json)
+    db.add(PythonSubmission(submission_id=sub.id, **payload))
     await db.commit()
     return {"submission_id": sub.id, "status": sub.status}
 
@@ -516,6 +621,28 @@ async def submit_ielts_assignment(
     if not assignment or assignment.assignment_type != AssignmentType.IELTS:
         raise HTTPException(status_code=404, detail="IELTS assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
+    _ensure_student_can_submit_assignment(assignment)
+
+    raw_max_attempts = (assignment.settings_json or {}).get("max_attempts", 1)
+    try:
+        max_attempts = max(1, int(raw_max_attempts))
+    except (TypeError, ValueError):
+        max_attempts = 1
+
+    existing_count = (
+        await db.scalar(
+            select(func.count(Submission.id)).where(
+                Submission.assignment_id == assignment.id,
+                Submission.student_id == student.id,
+            )
+        )
+        or 0
+    )
+    if existing_count >= max_attempts:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Maximum IELTS attempts ({max_attempts}) reached for this assignment",
+        )
 
     question_map = {q.id: q for sec in assignment.ielts_sections for q in sec.questions}
 
@@ -606,6 +733,8 @@ async def list_assignment_submissions(
                     "stdout": s.python_submission.stdout,
                     "stderr": s.python_submission.stderr,
                     "execution_runtime": s.python_submission.execution_runtime,
+                    "test_results_json": s.python_submission.test_results_json,
+                    "results_source": "client_reported",
                 }
                 if s.python_submission
                 else None
@@ -636,6 +765,7 @@ async def list_assignment_submissions(
 @router.get("/submission-files/{file_id}/content")
 async def download_submission_file(
     file_id: uuid.UUID,
+    range_header: str | None = Header(default=None, alias="Range"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -656,15 +786,15 @@ async def download_submission_file(
     await ensure_group_access(db, current_user, sf.submission.assignment.group_id)
 
     storage = get_storage_provider()
-    content = await storage.read(sf.media_asset.storage_key)
-    return Response(
-        content=content,
+    return storage.build_download_response(
+        sf.media_asset.storage_key,
         media_type=sf.media_asset.mime_type,
         headers={
             "Content-Disposition": f'attachment; filename="{safe_download_filename(sf.media_asset.original_filename)}"',
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
         },
+        range_header=range_header,
     )
 
 
@@ -684,6 +814,12 @@ async def grade_submission(
     if not sub:
         raise HTTPException(status_code=404, detail="Submission not found")
     await ensure_group_access(db, teacher, sub.assignment.group_id, require_teach_access=True)
+
+    if body.score < Decimal("0") or body.score > sub.assignment.max_score:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Score must be between 0 and {sub.assignment.max_score}",
+        )
 
     sub.score = body.score
     sub.teacher_feedback = sanitize_text(body.teacher_feedback, max_length=4000)

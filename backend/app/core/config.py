@@ -2,13 +2,26 @@ from functools import lru_cache
 from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+WEAK_SECRET_MARKERS = (
+    "change_me",
+    "change-me",
+    "dev-insecure",
+    "replace-with",
+    "replace_with",
+    "default",
+    "example",
+    "supersecret",
+    "mysecret",
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    ENVIRONMENT: Literal["development", "production"] = "development"
     APP_NAME: str = "LMS Platform API"
     API_V1_PREFIX: str = "/api/v1"
-    FRONTEND_ORIGINS: list[str] = ["http://localhost:5173"]
+    FRONTEND_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:8080"]
 
     DATABASE_URL: str = "postgresql+asyncpg://lms:lms_secret@localhost:5432/lms_db"
 
@@ -28,13 +41,30 @@ class Settings(BaseSettings):
 
     MAX_DOCUMENT_BYTES: int = 25 * 1024 * 1024
     MAX_HTML_BYTES: int = 15 * 1024 * 1024
-    MAX_VIDEO_BYTES: int = 500 * 1024 * 1024
+    MAX_VIDEO_BYTES: int = 200 * 1024 * 1024
 
     HTML_PRESENTATION_ALLOW_HTTPS_ASSETS: bool = False
 
     SEED_ADMIN_EMAIL: str = "admin@lms.com"
     SEED_ADMIN_PASSWORD: str = "Admin12345!"
     SEED_ADMIN_NAME: str = "Super Admin"
+
+
+def validate_startup_settings(cfg: Settings) -> None:
+    """Enforces strong secret configuration when ENVIRONMENT == 'production'."""
+    if cfg.ENVIRONMENT != "production":
+        return
+
+    secret = (cfg.JWT_SECRET_KEY or "").strip()
+    lowered = secret.lower()
+    if len(secret) < 48:
+        raise RuntimeError(
+            "Production startup blocked: JWT_SECRET_KEY must be at least 48 characters long."
+        )
+    if any(marker in lowered for marker in WEAK_SECRET_MARKERS):
+        raise RuntimeError(
+            "Production startup blocked: JWT_SECRET_KEY contains a known placeholder value."
+        )
 
 
 @lru_cache

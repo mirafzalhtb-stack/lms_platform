@@ -1,19 +1,20 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.permissions import require_roles
-from app.core.security import hash_password
+from app.core.security import INITIAL_PASSWORD_VALIDITY_DAYS, build_initial_password, hash_password
 from app.models.course import CourseModule
 from app.models.enums import EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
-from app.models.user import TeacherFeaturePermission, User
+from app.models.user import RefreshToken, TeacherFeaturePermission, User
 
 router = APIRouter(
     prefix="/admin",
@@ -24,13 +25,15 @@ router = APIRouter(
 
 class CreateUserRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8)
+    password: str | None = Field(default=None)
     full_name: str = Field(min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=40)
     role: UserRole
 
 
 class UpdateUserRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=40)
     is_active: bool | None = None
 
 
@@ -69,8 +72,10 @@ async def list_users(
             "id": u.id,
             "email": u.email,
             "full_name": u.full_name,
+            "phone": u.phone,
             "role": u.role,
             "is_active": u.is_active,
+            "must_change_password": u.must_change_password,
             "features": (
                 {
                     "python_compiler_enabled": u.feature_permissions.python_compiler_enabled,
@@ -101,11 +106,31 @@ async def create_user(
     if exists:
         raise HTTPException(status_code=409, detail="Email already registered")
 
+    now = datetime.now(timezone.utc)
+    raw_password = (body.password or "").strip()
+    if raw_password:
+        if len(raw_password) < 8:
+            raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+        plain_pwd = raw_password
+        password_type = "custom"
+        generated_password = None
+        must_change = False
+        expires_at = None
+    else:
+        plain_pwd, is_random = build_initial_password(body.full_name, body.phone)
+        password_type = "random" if is_random else "initial"
+        generated_password = plain_pwd if is_random else None
+        must_change = True
+        expires_at = now + timedelta(days=INITIAL_PASSWORD_VALIDITY_DAYS)
+
     user = User(
         email=body.email.lower(),
-        password_hash=hash_password(body.password),
+        password_hash=hash_password(plain_pwd),
         full_name=body.full_name,
+        phone=body.phone.strip() if body.phone else None,
         role=body.role,
+        must_change_password=must_change,
+        initial_password_expires_at=expires_at,
         created_by_id=actor.id,
     )
     db.add(user)
@@ -115,7 +140,16 @@ async def create_user(
         db.add(TeacherFeaturePermission(teacher_id=user.id, updated_by_id=actor.id))
 
     await db.commit()
-    return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role}
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "phone": user.phone,
+        "role": user.role,
+        "must_change_password": user.must_change_password,
+        "password_type": password_type,
+        "random_password": generated_password,
+    }
 
 
 @router.patch("/users/{user_id}")
@@ -132,10 +166,49 @@ async def update_user(
         raise HTTPException(status_code=403, detail="Admin faqat Teacher va Student hisoblarini tahrirlay oladi.")
     if body.full_name is not None:
         user.full_name = body.full_name
+    if body.phone is not None:
+        user.phone = body.phone.strip() or None
     if body.is_active is not None:
         user.is_active = body.is_active
     await db.commit()
-    return {"id": user.id, "full_name": user.full_name, "is_active": user.is_active}
+    return {"id": user.id, "full_name": user.full_name, "phone": user.phone, "is_active": user.is_active}
+
+
+@router.post("/users/{user_id}/reset-password")
+async def reset_user_password(
+    user_id: uuid.UUID,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if actor.role == UserRole.ADMIN and user.role not in {UserRole.TEACHER, UserRole.STUDENT}:
+        raise HTTPException(
+            status_code=403,
+            detail="Admin faqat Teacher va Student parolini tiklay oladi.",
+        )
+
+    now = datetime.now(timezone.utc)
+    plain_pwd, is_random = build_initial_password(user.full_name, user.phone)
+    user.password_hash = hash_password(plain_pwd)
+    user.must_change_password = True
+    user.initial_password_expires_at = now + timedelta(days=INITIAL_PASSWORD_VALIDITY_DAYS)
+
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await db.commit()
+    return {
+        "id": user.id,
+        "email": user.email,
+        "must_change_password": user.must_change_password,
+        "password_type": "random" if is_random else "initial",
+        "random_password": plain_pwd if is_random else None,
+        "initial_password_expires_at": user.initial_password_expires_at,
+    }
 
 
 @router.put("/teachers/{teacher_id}/permissions")

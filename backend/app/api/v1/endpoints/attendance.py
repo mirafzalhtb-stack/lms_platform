@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timezone
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import distinct, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -102,6 +102,27 @@ async def save_group_attendance(
     db: AsyncSession = Depends(get_db),
 ):
     await ensure_group_access(db, current_user, group_id, require_teach_access=True)
+
+    enrolled_student_ids = set(
+        (
+            await db.scalars(
+                select(GroupEnrollment.student_id).where(
+                    GroupEnrollment.group_id == group_id,
+                    GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+                )
+            )
+        ).all()
+    )
+    not_enrolled = [
+        str(item.student_id)
+        for item in body.records
+        if item.student_id not in enrolled_student_ids
+    ]
+    if not_enrolled:
+        raise HTTPException(
+            status_code=400,
+            detail=f"One or more students are not actively enrolled in this group: {', '.join(not_enrolled[:5])}",
+        )
 
     existing_rows = (
         await db.scalars(

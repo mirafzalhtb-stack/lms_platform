@@ -7,6 +7,7 @@ import { AppShell } from "./components/layout/AppShell";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ToastProvider } from "./components/ui/ToastContext";
 import { LoginPage } from "./features/auth/LoginPage";
+import { ChangePasswordPage } from "./features/auth/ChangePasswordPage";
 import { AdminDashboardPage } from "./features/admin/AdminDashboardPage";
 import { TeacherDashboardPage } from "./features/teacher/TeacherDashboardPage";
 import { GroupLessonBuilderPage } from "./features/teacher/GroupLessonBuilderPage";
@@ -24,6 +25,7 @@ const HomeRedirect: React.FC = () => {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.must_change_password) return <Navigate to="/change-password" replace />;
   if (user.role === "super_admin" || user.role === "admin") return <Navigate to="/admin" replace />;
   if (user.role === "teacher") return <Navigate to="/teacher" replace />;
   return <Navigate to="/student" replace />;
@@ -38,6 +40,7 @@ export const App: React.FC = () => {
             <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/" element={<HomeRedirect />} />
 
             <Route

@@ -4,6 +4,7 @@ import {
   Code2,
   Film,
   FolderPlus,
+  KeyRound,
   Power,
   ShieldCheck,
   Trash2,
@@ -49,8 +50,14 @@ export const AdminDashboardPage: React.FC = () => {
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("teacher");
+  const [passwordNotice, setPasswordNotice] = useState<{
+    email: string;
+    passwordType: string;
+    randomPassword: string | null;
+  } | null>(null);
 
   const [groupName, setGroupName] = useState("");
   const [groupCode, setGroupCode] = useState("");
@@ -93,14 +100,62 @@ export const AdminDashboardPage: React.FC = () => {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await adminApi.createUser({ full_name: fullName, email, password, role });
+      const created = await adminApi.createUser({
+        full_name: fullName,
+        email,
+        phone: phone.trim() || undefined,
+        password: password.trim() || undefined,
+        role,
+      });
       setFullName("");
       setEmail("");
+      setPhone("");
       setPassword("");
-      notify("User account created.", "success");
+      if (created.password_type === "random" && created.random_password) {
+        setPasswordNotice({
+          email: created.email,
+          passwordType: "random",
+          randomPassword: created.random_password,
+        });
+        notify("Foydalanuvchi yaratildi. Tasodifiy parolni saqlab oling!", "success");
+      } else if (created.password_type === "initial") {
+        setPasswordNotice({
+          email: created.email,
+          passwordType: "initial",
+          randomPassword: null,
+        });
+        notify("Foydalanuvchi boshlang'ich parol bilan yaratildi.", "success");
+      } else {
+        setPasswordNotice(null);
+        notify("User account created.", "success");
+      }
       await loadAll();
     } catch (err) {
       notify(getApiErrorMessage(err, "Failed to create user."), "error");
+    }
+  };
+
+  const handleResetPassword = async (u: AdminUserItem) => {
+    try {
+      const res = await adminApi.resetUserPassword(u.id);
+      if (res.password_type === "random" && res.random_password) {
+        setPasswordNotice({
+          email: res.email,
+          passwordType: "random",
+          randomPassword: res.random_password,
+        });
+        notify(`${u.full_name} paroli tiklandi (tasodifiy parol ko'rsatildi).`, "success");
+      } else {
+        setPasswordNotice({
+          email: res.email,
+          passwordType: "initial",
+          randomPassword: null,
+        });
+        notify(`${u.full_name} paroli boshlang'ich parolga tiklandi (14 kun amal qiladi).`, "success");
+      }
+      await loadAll();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Parolni tiklashda xatolik."), "error");
     }
   };
 
@@ -264,10 +319,16 @@ export const AdminDashboardPage: React.FC = () => {
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
             <input
+              type="text"
+              placeholder="Telefon (+998 90 123-45-67)"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
               type="password"
-              required
               minLength={8}
-              placeholder="Temporary password (min 8 chars)"
+              placeholder="Parol (bo'sh qolsa boshlang'ich parol)"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -288,6 +349,32 @@ export const AdminDashboardPage: React.FC = () => {
             >
               Create User
             </button>
+            {passwordNotice && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                <div className="flex items-center justify-between font-semibold">
+                  <span>Parol holati ({passwordNotice.email})</span>
+                  <button
+                    type="button"
+                    onClick={() => setPasswordNotice(null)}
+                    className="text-amber-700 hover:underline cursor-pointer"
+                  >
+                    Yopish
+                  </button>
+                </div>
+                {passwordNotice.randomPassword ? (
+                  <div>
+                    Tasodifiy bir martalik parol:{" "}
+                    <code className="px-1.5 py-0.5 bg-white border border-amber-300 rounded font-bold select-all">
+                      {passwordNotice.randomPassword}
+                    </code>
+                  </div>
+                ) : (
+                  <div>
+                    Boshlang&apos;ich parol (Familiya+Ism bosh harflari + telefon oxirgi 9 raqami) o&apos;rnatildi.
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -303,15 +390,24 @@ export const AdminDashboardPage: React.FC = () => {
                         <div className="font-medium text-slate-900">{a.full_name}</div>
                         <div className="text-xs text-slate-500">{a.email}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleUserActive(a)}
-                        className={`text-xs px-2.5 py-1 rounded-full font-medium cursor-pointer ${
-                          a.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-                        }`}
-                      >
-                        {a.is_active ? "Active" : "Disabled"}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleResetPassword(a)}
+                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium cursor-pointer"
+                        >
+                          <KeyRound className="w-3 h-3" /> Parolni tiklash
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleUserActive(a)}
+                          className={`text-xs px-2.5 py-1 rounded-full font-medium cursor-pointer ${
+                            a.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {a.is_active ? "Active" : "Disabled"}
+                        </button>
+                      </div>
                     </div>
                   ))}
                   {admins.length === 0 && (
@@ -385,6 +481,13 @@ export const AdminDashboardPage: React.FC = () => {
                     )}
                     <button
                       type="button"
+                      onClick={() => void handleResetPassword(t)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-medium cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" /> Parolni tiklash
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void handleToggleUserActive(t)}
                       className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 cursor-pointer"
                       title={t.is_active ? "Disable account" : "Enable account"}
@@ -409,15 +512,24 @@ export const AdminDashboardPage: React.FC = () => {
                     <div className="font-medium text-slate-900">{s.full_name}</div>
                     <div className="text-xs text-slate-500">{s.email}</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleUserActive(s)}
-                    className={`text-xs px-2.5 py-1 rounded-full font-medium cursor-pointer ${
-                      s.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-                    }`}
-                  >
-                    {s.is_active ? "Active" : "Disabled"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleResetPassword(s)}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3" /> Parolni tiklash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleUserActive(s)}
+                      className={`text-xs px-2.5 py-1 rounded-full font-medium cursor-pointer ${
+                        s.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                      }`}
+                    >
+                      {s.is_active ? "Active" : "Disabled"}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

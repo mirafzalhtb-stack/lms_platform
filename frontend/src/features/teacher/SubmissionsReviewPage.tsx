@@ -102,8 +102,13 @@ export const SubmissionsReviewPage: React.FC = () => {
             <>
               {selected.python_submission && (
                 <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                  <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
-                    <Terminal className="w-4 h-4 text-emerald-600" /> Python Code & Execution Output
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
+                      <Terminal className="w-4 h-4 text-emerald-600" /> Python Code & Execution Output
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                      client_reported (Pyodide)
+                    </span>
                   </div>
                   <pre className="bg-slate-950 text-slate-100 p-4 rounded-lg text-xs overflow-x-auto">
                     {selected.python_submission.source_code}
@@ -122,6 +127,45 @@ export const SubmissionsReviewPage: React.FC = () => {
                       </pre>
                     </div>
                   </div>
+                  {selected.python_submission.test_results_json &&
+                    selected.python_submission.test_results_json.length > 0 && (
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-slate-600">
+                            Test Results
+                          </span>
+                          <span className="text-[11px] font-medium text-amber-700">
+                            Source: client_reported (verify manually before grading)
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {selected.python_submission.test_results_json.map((tr, i) => {
+                            const passed = Boolean(tr.passed);
+                            const name = String(tr.name ?? `Test #${i + 1}`);
+                            const source = String(tr.source ?? "client_reported");
+                            return (
+                              <div
+                                key={String(tr.id ?? i)}
+                                className={`p-2.5 rounded-lg border text-xs ${
+                                  passed
+                                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                    : "bg-rose-50 border-rose-200 text-rose-800"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 font-semibold">
+                                  <span>
+                                    {passed ? "PASS" : "FAIL"}: {name}
+                                  </span>
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/80 text-amber-800 border border-amber-200">
+                                    {source}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                 </div>
               )}
 

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -13,14 +13,20 @@ from app.core.security import (
     create_access_token,
     generate_refresh_token,
     hash_opaque_token,
+    hash_password,
+    validate_new_password,
     verify_password,
 )
 from app.models.enums import UserRole
-from app.models.user import RefreshToken, User
+from app.models.user import LoginAttempt, RefreshToken, User
 from app.services.feature_service import get_teacher_default_features
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 settings = get_settings()
+
+RATE_LIMIT_WINDOW_MINUTES = 15
+MAX_FAILED_PER_LOGIN = 5
+MAX_FAILED_PER_IP = 20
 
 
 class LoginRequest(BaseModel):
@@ -32,23 +38,97 @@ class TokenPairResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    must_change_password: bool = False
 
 
 class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+    current_refresh_token: str | None = None
+
+
+def _extract_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+    if request.client and request.client.host:
+        return request.client.host[:64]
+    return "unknown"
+
+
 @router.post("/login", response_model=TokenPairResponse)
 async def login(
     body: LoginRequest,
+    request: Request,
     user_agent: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> TokenPairResponse:
-    user = await db.scalar(select(User).where(User.email == body.email.lower()))
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(minutes=RATE_LIMIT_WINDOW_MINUTES)
+    login_id = body.email.strip().lower()
+    client_ip = _extract_client_ip(request)
+
+    failed_for_login = await db.scalar(
+        select(func.count(LoginAttempt.id)).where(
+            LoginAttempt.login_identifier == login_id,
+            LoginAttempt.succeeded.is_(False),
+            LoginAttempt.attempted_at >= window_start,
+        )
+    ) or 0
+    if failed_for_login >= MAX_FAILED_PER_LOGIN:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Juda ko'p noto'g'ri urinishlar. 15 daqiqadan keyin qayta urinib ko'ring.",
+        )
+
+    failed_for_ip = await db.scalar(
+        select(func.count(LoginAttempt.id)).where(
+            LoginAttempt.ip_address == client_ip,
+            LoginAttempt.succeeded.is_(False),
+            LoginAttempt.attempted_at >= window_start,
+        )
+    ) or 0
+    if failed_for_ip >= MAX_FAILED_PER_IP:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Ushbu IP manzildan juda ko'p urinishlar bo'ldi. Keyinroq urinib ko'ring.",
+        )
+
+    user = await db.scalar(select(User).where(User.email == login_id))
     if not user or not user.is_active or not verify_password(body.password, user.password_hash):
+        db.add(
+            LoginAttempt(
+                login_identifier=login_id,
+                ip_address=client_ip,
+                succeeded=False,
+                attempted_at=now,
+            )
+        )
+        await db.commit()
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    now = datetime.now(timezone.utc)
+    if (
+        user.must_change_password
+        and user.initial_password_expires_at is not None
+        and now > user.initial_password_expires_at
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Boshlang'ich parol muddati tugagan. Administratorga murojaat qiling.",
+        )
+
+    db.add(
+        LoginAttempt(
+            login_identifier=login_id,
+            ip_address=client_ip,
+            succeeded=True,
+            attempted_at=now,
+        )
+    )
     user.last_login_at = now
     raw_refresh, token_hash = generate_refresh_token()
     db.add(
@@ -65,7 +145,55 @@ async def login(
     return TokenPairResponse(
         access_token=create_access_token(user.id, user.role.value),
         refresh_token=raw_refresh,
+        must_change_password=user.must_change_password,
     )
+
+
+@router.post("/change-password")
+async def change_password(
+    body: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(body.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Joriy parol noto'g'ri.")
+    if body.new_password == body.current_password:
+        raise HTTPException(
+            status_code=400,
+            detail="Yangi parol joriy parol bilan bir xil bo'lishi mumkin emas.",
+        )
+
+    try:
+        validate_new_password(
+            body.new_password,
+            full_name=current_user.full_name,
+            phone=current_user.phone,
+            email=current_user.email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    now = datetime.now(timezone.utc)
+    current_user.password_hash = hash_password(body.new_password)
+    current_user.must_change_password = False
+    current_user.initial_password_expires_at = None
+
+    # Revoke all other active refresh tokens of this user
+    keep_hash = hash_opaque_token(body.current_refresh_token) if body.current_refresh_token else None
+    revoke_stmt = (
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == current_user.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    if keep_hash:
+        revoke_stmt = revoke_stmt.where(RefreshToken.token_hash != keep_hash)
+    await db.execute(revoke_stmt)
+    await db.commit()
+
+    return {"status": "password_changed", "must_change_password": False}
 
 
 @router.post("/refresh", response_model=TokenPairResponse)
@@ -105,6 +233,7 @@ async def refresh_tokens(
     return TokenPairResponse(
         access_token=create_access_token(user.id, user.role.value),
         refresh_token=raw_refresh,
+        must_change_password=user.must_change_password,
     )
 
 
@@ -136,6 +265,8 @@ async def get_me(
         "id": current_user.id,
         "email": current_user.email,
         "full_name": current_user.full_name,
+        "phone": current_user.phone,
         "role": current_user.role,
+        "must_change_password": current_user.must_change_password,
         "features": features.__dict__ if features else None,
     }

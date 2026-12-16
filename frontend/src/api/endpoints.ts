@@ -14,9 +14,19 @@ export interface AdminUserItem {
   id: string;
   email: string;
   full_name: string;
+  phone?: string | null;
   role: UserRole;
   is_active: boolean;
+  must_change_password?: boolean;
   features: EffectiveFeatures | null;
+}
+
+export interface ImportedCredentialItem {
+  full_name: string;
+  login: string;
+  role: string;
+  password_type: "initial" | "random";
+  random_password: string | null;
 }
 
 export interface AdminGroupItem {
@@ -187,6 +197,8 @@ export interface SubmissionReviewItem {
     stdout: string | null;
     stderr: string | null;
     execution_runtime: string;
+    test_results_json?: Array<Record<string, unknown>>;
+    results_source?: string;
   } | null;
   ielts_answers: Array<{
     question_id: string;
@@ -387,6 +399,17 @@ export const authApi = {
     const { data } = await apiClient.get<AuthUser>("/auth/me");
     return data;
   },
+  changePassword: async (payload: {
+    current_password: string;
+    new_password: string;
+    current_refresh_token?: string | null;
+  }) => {
+    const { data } = await apiClient.post<{ status: string; must_change_password: boolean }>(
+      "/auth/change-password",
+      payload
+    );
+    return data;
+  },
   logout: async (refresh_token: string) => {
     await apiClient.post("/auth/logout", { refresh_token });
   },
@@ -399,8 +422,32 @@ export const adminApi = {
     });
     return data;
   },
-  createUser: async (payload: { email: string; password: string; full_name: string; role: UserRole }) => {
-    const { data } = await apiClient.post("/admin/users", payload);
+  createUser: async (payload: {
+    email: string;
+    password?: string;
+    full_name: string;
+    phone?: string;
+    role: UserRole;
+  }) => {
+    const { data } = await apiClient.post<{
+      id: string;
+      email: string;
+      role: UserRole;
+      must_change_password: boolean;
+      password_type: "custom" | "initial" | "random";
+      random_password: string | null;
+    }>("/admin/users", payload);
+    return data;
+  },
+  resetUserPassword: async (userId: string) => {
+    const { data } = await apiClient.post<{
+      id: string;
+      email: string;
+      must_change_password: boolean;
+      initial_password_expires_at: string;
+      password_type: "initial" | "random";
+      random_password: string | null;
+    }>(`/admin/users/${userId}/reset-password`);
     return data;
   },
   toggleUserActive: async (userId: string, is_active: boolean) => {
@@ -616,16 +663,6 @@ export const lmsApi = {
     const { data } = await apiClient.get<StudentMySubmission | null>(`/assignments/${assignmentId}/my-submission`);
     return data;
   },
-  executePythonSandbox: async (payload: { assignment_id: string; source_code: string; stdin: string }) => {
-    const { data } = await apiClient.post<{
-      stdout: string;
-      stderr: string;
-      exit_code: number;
-      execution_time_ms: number;
-      timed_out: boolean;
-    }>("/python/execute", payload);
-    return data;
-  },
   submitFiles: async (assignmentId: string, files: File[]) => {
     const form = new FormData();
     files.forEach((f) => form.append("files", f));
@@ -641,7 +678,7 @@ export const lmsApi = {
       stdout: string;
       stderr: string;
       exit_code: number;
-      execution_runtime: "pyodide" | "sandbox_api";
+      execution_runtime: "pyodide";
       execution_time_ms: number;
       test_results_json: Array<Record<string, unknown>>;
     }
@@ -809,16 +846,13 @@ export const paymentsApi = {
   },
   syncFullCrmSheet: async (payload: {
     sheet_url?: string;
-    default_teacher_password?: string;
-    default_student_password?: string;
     import_attendance?: boolean;
     import_payments?: boolean;
   }) => {
     const { data } = await apiClient.post<{
       status: string;
       counts: Record<string, number>;
-      default_teacher_password: string;
-      default_student_password: string;
+      imported_credentials: ImportedCredentialItem[];
     }>("/admin/payments/sync-crm-sheet", payload);
     return data;
   },

@@ -28,7 +28,6 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
   const [exitCode, setExitCode] = useState<number>(0);
   const [execTimeMs, setExecTimeMs] = useState<number>(0);
   const [running, setRunning] = useState(false);
-  const [runtime, setRuntime] = useState<"pyodide" | "sandbox_api">("pyodide");
   const [status, setStatus] = useState<string>("Ready (In-browser Pyodide WASM)");
   const [testResults, setTestResults] = useState<TestResultItem[]>([]);
 
@@ -52,20 +51,6 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
   }, []);
 
   const executeOnce = async (source: string, inputData: string) => {
-    if (runtime === "sandbox_api") {
-      setStatus("Running on server sandbox...");
-      const res = await lmsApi.executePythonSandbox({
-        assignment_id: assignment.id,
-        source_code: source,
-        stdin: inputData,
-      });
-      return {
-        stdout: res.stdout,
-        stderr: res.stderr,
-        exitCode: res.exit_code,
-        executionTimeMs: res.execution_time_ms,
-      };
-    }
     return new Promise<{ stdout: string; stderr: string; exitCode: number; executionTimeMs: number }>(
       (resolve, reject) => {
         const worker = ensureWorker();
@@ -159,7 +144,7 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
         stdout,
         stderr,
         exit_code: exitCode,
-        execution_runtime: runtime,
+        execution_runtime: "pyodide",
         execution_time_ms: execTimeMs,
         test_results_json: testResults.map((r) => ({ ...r })),
       });
@@ -180,14 +165,9 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={runtime}
-            onChange={(e) => setRuntime(e.target.value as "pyodide" | "sandbox_api")}
-            className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-700"
-          >
-            <option value="pyodide">In-Browser (Pyodide)</option>
-            <option value="sandbox_api">Server Sandbox</option>
-          </select>
+          <span className="px-2.5 py-1.5 text-xs border border-emerald-200 rounded-lg bg-emerald-50 text-emerald-700 font-medium">
+            In-Browser (Pyodide)
+          </span>
           {!running ? (
             <>
               <button

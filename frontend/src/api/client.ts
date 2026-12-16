@@ -75,6 +75,9 @@ export function getApiErrorMessage(err: unknown, fallback = "Something went wron
   if (axios.isAxiosError(err)) {
     const detail = (err.response?.data as { detail?: unknown } | undefined)?.detail;
     if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && "message" in detail && typeof (detail as { message: unknown }).message === "string") {
+      return (detail as { message: string }).message;
+    }
   }
   if (err instanceof Error) return err.message;
   return fallback;
