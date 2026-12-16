@@ -4,22 +4,26 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpCircle,
   BookCopy,
   Check,
+  CheckCircle2,
   ClipboardCheck,
   Eye,
   EyeOff,
   FileCode2,
   FileText,
   Film,
+  Lock,
   Pencil,
   Plus,
   Save,
   Trash2,
+  Unlock,
   Youtube,
 } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
-import { lmsApi, type AssignmentSummary } from "../../api/endpoints";
+import { lmsApi, type AssignmentSummary, type AvailableCourseLevelsDTO } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
 import type { Lesson, LessonMaterial, StudyGroup } from "../../types/lms";
 import { FileDropzone } from "../../components/viewers/FileDropzone";
@@ -31,8 +35,10 @@ export const GroupLessonBuilderPage: React.FC = () => {
   const { groupId = "" } = useParams();
   const { notify } = useToast();
   const [group, setGroup] = useState<StudyGroup | null>(null);
+  const [availableLevels, setAvailableLevels] = useState<AvailableCourseLevelsDTO[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
+  const [updatingLevel, setUpdatingLevel] = useState(false);
   const [tab, setTab] = useState<"lessons" | "assignments" | "attendance">("lessons");
   const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null);
 
@@ -54,12 +60,14 @@ export const GroupLessonBuilderPage: React.FC = () => {
   const [showAssignmentModal, setShowAssignmentModal] = useState(false);
 
   const loadData = async () => {
-    const [myGroups, gLessons, gAssignments] = await Promise.all([
+    const [myGroups, gLessons, gAssignments, levels] = await Promise.all([
       lmsApi.listMyGroups(),
       lmsApi.listGroupLessons(groupId),
       lmsApi.listGroupAssignments(groupId),
+      lmsApi.listAvailableLevels(groupId).catch(() => []),
     ]);
     setGroup(myGroups.find((g) => g.id === groupId) ?? null);
+    setAvailableLevels(levels);
     setLessons(gLessons);
     setAssignments(gAssignments);
     if (!activeLessonId && gLessons.length > 0) setActiveLessonId(gLessons[0].id);
@@ -233,8 +241,93 @@ export const GroupLessonBuilderPage: React.FC = () => {
     }
   };
 
+  const handleChangeGroupLevel = async (moduleId: string | null) => {
+    setUpdatingLevel(true);
+    try {
+      await lmsApi.updateGroupLevel(groupId, moduleId);
+      notify("Guruh darajasi (level) yangilandi!", "success");
+      await loadData();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Guruh levelini o'zgartirib bo'lmadi."), "error");
+    } finally {
+      setUpdatingLevel(false);
+    }
+  };
+
+  const handleToggleCompleted = async (lesson: Lesson) => {
+    try {
+      const nextCompleted = !lesson.is_completed;
+      await lmsApi.updateLessonProgress(groupId, lesson.id, { is_completed: nextCompleted });
+      notify(
+        nextCompleted
+          ? `"${lesson.title}" o'tildi deb belgilandi — video va vazifasi avtomatik ochildi!`
+          : `"${lesson.title}" o'tildi holati bekor qilindi.`,
+        "success"
+      );
+      await loadData();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Holatni yangilab bo'lmadi."), "error");
+    }
+  };
+
+  const handleToggleManualUnlock = async (lesson: Lesson) => {
+    try {
+      const nextUnlocked = !lesson.is_unlocked;
+      await lmsApi.updateLessonProgress(groupId, lesson.id, { is_unlocked: nextUnlocked });
+      notify(
+        nextUnlocked
+          ? `"${lesson.title}" qo'lda ochildi.`
+          : `"${lesson.title}" qulflandi.`,
+        "success"
+      );
+      await loadData();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Dars holatini o'zgartirib bo'lmadi."), "error");
+    }
+  };
+
+  const handleUnlockUpTo = async (lesson: Lesson, markCompleted = false) => {
+    try {
+      const res = await lmsApi.unlockLessonsUpTo(groupId, lesson.id, markCompleted);
+      notify(`${res.unlocked_count} ta dars ushbu mavzugacha ochildi!`, "success");
+      await loadData();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Darslarni ochib bo'lmadi."), "error");
+    }
+  };
+
   const sharedLessons = lessons.filter((l) => l.source === "shared");
   const customLessons = lessons.filter((l) => l.source !== "shared");
+
+  // Group shared lessons by module (level) while preserving order
+  const sharedByModule: Array<{
+    moduleId: string;
+    moduleTitle: string;
+    levelStatus: Lesson["level_status"];
+    items: Lesson[];
+  }> = [];
+  for (const l of sharedLessons) {
+    const mid = l.module_id ?? "default";
+    let bucket = sharedByModule.find((b) => b.moduleId === mid);
+    if (!bucket) {
+      bucket = {
+        moduleId: mid,
+        moduleTitle: l.module_title ?? "Level",
+        levelStatus: l.level_status,
+        items: [],
+      };
+      sharedByModule.push(bucket);
+    }
+    bucket.items.push(l);
+  }
+
+  const courseModules = group?.course_modules ?? [];
+  const currentModIdx = courseModules.findIndex((m) => m.id === group?.course_module_id);
+  const nextLevelModule =
+    currentModIdx >= 0 && currentModIdx + 1 < courseModules.length
+      ? courseModules[currentModIdx + 1]
+      : null;
+
   const allowVideo = Boolean(group?.effective_features.server_video_upload_enabled);
   const acceptString = allowVideo
     ? ".html,.htm,.pdf,.docx,.jpg,.jpeg,.png,.mp4,.webm"
@@ -261,6 +354,41 @@ export const GroupLessonBuilderPage: React.FC = () => {
             )}
           </div>
           <p className="text-xs text-slate-500">{group?.subject || group?.code}</p>
+
+          {/* Teacher Group Level Selector & Upgrade Bar */}
+          {availableLevels.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-500">Guruh leveli:</span>
+              <select
+                disabled={updatingLevel}
+                value={group?.course_module_id ?? ""}
+                onChange={(e) => void handleChangeGroupLevel(e.target.value || null)}
+                className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                <option value="">Level biriktirilmagan</option>
+                {availableLevels.map((c) => (
+                  <optgroup key={c.course_id} label={`${c.course_title} (${c.course_code})`}>
+                    {c.modules.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              {nextLevelModule && (
+                <button
+                  type="button"
+                  disabled={updatingLevel}
+                  onClick={() => void handleChangeGroupLevel(nextLevelModule.id)}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                  Upgrade → {nextLevelModule.title}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1">
@@ -296,43 +424,79 @@ export const GroupLessonBuilderPage: React.FC = () => {
       ) : tab === "lessons" ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4 h-fit">
-            {sharedLessons.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
-                  Shared Level Curriculum ({sharedLessons.length})
-                </div>
-                {sharedLessons.map((l, idx) => (
-                  <div
-                    key={l.id}
-                    className={`rounded-lg px-2.5 py-2 transition flex items-center justify-between gap-1 ${
-                      l.id === activeLessonId
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "hover:bg-slate-50 text-slate-700"
-                    } ${l.is_hidden ? "opacity-50" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLessonId(l.id);
-                        setPreviewHtml(null);
-                      }}
-                      className="flex-1 text-left text-sm min-w-0 cursor-pointer"
-                    >
-                      <div className="font-medium truncate">
-                        {idx + 1}. {l.title}
+            {sharedByModule.length > 0 && (
+              <div className="space-y-3">
+                {sharedByModule.map((section) => (
+                  <div key={section.moduleId} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 truncate">
+                        {section.moduleTitle} ({section.items.length})
                       </div>
-                      <div className="text-[10px] text-slate-400">
-                        {l.materials.length} material(s) {l.is_hidden ? "• Hidden for students" : "• Shared"}
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                          section.levelStatus === "previous_level"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : section.levelStatus === "current_level"
+                              ? "bg-indigo-100 text-indigo-700"
+                              : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {section.levelStatus === "previous_level"
+                          ? "O'tilgan level"
+                          : section.levelStatus === "current_level"
+                            ? "Joriy level"
+                            : "Keyingi (Blok)"}
+                      </span>
+                    </div>
+                    {section.items.map((l, idx) => (
+                      <div
+                        key={l.id}
+                        className={`rounded-lg px-2.5 py-2 transition flex items-center justify-between gap-1 ${
+                          l.id === activeLessonId
+                            ? "bg-indigo-50 text-indigo-700"
+                            : "hover:bg-slate-50 text-slate-700"
+                        } ${l.is_hidden || l.level_status === "future_level" ? "opacity-60" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveLessonId(l.id);
+                            setPreviewHtml(null);
+                          }}
+                          className="flex-1 text-left text-sm min-w-0 cursor-pointer"
+                        >
+                          <div className="font-medium truncate flex items-center gap-1.5">
+                            {l.is_completed ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            ) : l.is_unlocked ? (
+                              <Unlock className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span className="truncate">
+                              {idx + 1}. {l.title}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 pl-5">
+                            {l.materials.length} material •{" "}
+                            {l.is_completed
+                              ? "O'tildi (Ochiq)"
+                              : l.is_unlocked
+                                ? "Qo'lda ochilgan"
+                                : "Qulflangan"}
+                            {l.is_hidden ? " • Yashirin" : ""}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleHideShared(l)}
+                          className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                          title={l.is_hidden ? "Unhide for this group" : "Hide for this group"}
+                        >
+                          {l.is_hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleHideShared(l)}
-                      className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"
-                      title={l.is_hidden ? "Unhide for this group" : "Hide for this group"}
-                    >
-                      {l.is_hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
+                    ))}
                   </div>
                 ))}
               </div>
@@ -391,10 +555,26 @@ export const GroupLessonBuilderPage: React.FC = () => {
                         }}
                         className="flex-1 text-left text-sm min-w-0 cursor-pointer"
                       >
-                        <div className="font-medium truncate">
-                          {i + 1}. {l.title}
+                        <div className="font-medium truncate flex items-center gap-1.5">
+                          {l.is_completed ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          ) : l.is_unlocked ? (
+                            <Unlock className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                          ) : (
+                            <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {i + 1}. {l.title}
+                          </span>
                         </div>
-                        <div className="text-[10px] text-slate-400">{l.materials.length} material(s)</div>
+                        <div className="text-[10px] text-slate-400 pl-5">
+                          {l.materials.length} material •{" "}
+                          {l.is_completed
+                            ? "O'tildi"
+                            : l.is_unlocked
+                              ? "Ochiq"
+                              : "Qulflangan"}
+                        </div>
                       </button>
                     )}
 
@@ -442,6 +622,78 @@ export const GroupLessonBuilderPage: React.FC = () => {
           <div className="lg:col-span-2 space-y-5">
             {activeLesson ? (
               <>
+                {/* Lesson Progression & Unlock Controls */}
+                <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900 flex items-center gap-2">
+                      {activeLesson.is_completed ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> O&apos;tildi (Talabalarga ochiq)
+                        </span>
+                      ) : activeLesson.is_unlocked ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                          <Unlock className="w-3.5 h-3.5" /> Qo&apos;lda ochilgan
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          <Lock className="w-3.5 h-3.5" /> Talabalar uchun qulflangan
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {activeLesson.level_status === "future_level"
+                        ? "Bu keyingi level darsi. Ochish uchun avval yuqoridan guruh levelini upgrade qiling."
+                        : "Darsni 'O'tildi' deb belgilaganda uning video, materiallari va bog'langan vazifalari talabalarga avtomatik ochiladi."}
+                    </p>
+                  </div>
+
+                  {activeLesson.level_status !== "future_level" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleCompleted(activeLesson)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                          activeLesson.is_completed
+                            ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                            : "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300"
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {activeLesson.is_completed ? "O'tildi ✓" : "O'tildi deb belgilash"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleManualUnlock(activeLesson)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer transition ${
+                          activeLesson.is_unlocked
+                            ? "bg-white hover:bg-rose-50 text-slate-700 border-slate-300"
+                            : "bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600"
+                        }`}
+                      >
+                        {activeLesson.is_unlocked ? (
+                          <>
+                            <Lock className="w-3.5 h-3.5" /> Qulflash
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="w-3.5 h-3.5" /> Qo&apos;lda ochish
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleUnlockUpTo(activeLesson, false)}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        title="Oy/daraja o'rtasidan boshlagan guruhlar uchun shu darsgacha barchasini ochish"
+                      >
+                        Shu darsgacha ochish
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {activeLesson.source === "shared" && (
                   <form
                     onSubmit={handleSaveSharedCustomization}
@@ -611,6 +863,13 @@ export const GroupLessonBuilderPage: React.FC = () => {
                   <div className="text-xs text-slate-500 mt-0.5">
                     Type: <span className="font-medium uppercase">{a.assignment_type}</span> • Max Score:{" "}
                     {a.max_score}
+                    {a.lesson_title && (
+                      <>
+                        {" "}
+                        • Dars: <span className="font-medium text-indigo-700">{a.lesson_title}</span> (
+                        {a.is_unlocked ? "Ochiq" : "Dars o'tilganda ochiladi"})
+                      </>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -653,6 +912,7 @@ export const GroupLessonBuilderPage: React.FC = () => {
         <AssignmentBuilderModal
           groupId={groupId}
           features={group.effective_features}
+          lessons={lessons}
           editingAssignmentId={editingAssignmentId}
           onClose={() => {
             setShowAssignmentModal(false);

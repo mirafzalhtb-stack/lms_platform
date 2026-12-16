@@ -555,6 +555,9 @@ async def import_full_crm_workbook(
             continue
         left_val = str(row.get("Chiqqan sana") or "").strip()
         en_status = EnrollmentStatus.DROPPED if left_val else EnrollmentStatus.ACTIVE
+        joined_date = _parse_date(
+            row.get("Qo'shilgan sana") or row.get("Kirgan sana") or row.get("Boshlangan sana")
+        )
         existing = existing_enrollments.get((gid, sid))
         if not existing:
             en = GroupEnrollment(
@@ -562,6 +565,11 @@ async def import_full_crm_workbook(
                 student_id=sid,
                 status=en_status,
                 enrolled_by_id=admin_id,
+                **(
+                    {"enrolled_at": datetime.combine(joined_date, time(0, 0), tzinfo=timezone.utc)}
+                    if joined_date
+                    else {}
+                ),
             )
             db.add(en)
             existing_enrollments[(gid, sid)] = en

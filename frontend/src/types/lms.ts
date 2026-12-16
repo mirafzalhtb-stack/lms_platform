@@ -24,6 +24,15 @@ export interface PaymentAccessState {
   access_override: "auto" | "force_unlock" | "force_lock";
   days_until_block: number | null;
   reason: string | null;
+  is_in_grace_period?: boolean;
+  grace_period_ends_at?: string | null;
+}
+
+export interface CourseLevelOption {
+  id: string;
+  title: string;
+  level_code: string | null;
+  order_index: number;
 }
 
 export interface StudyGroup {
@@ -32,9 +41,13 @@ export interface StudyGroup {
   code: string;
   subject: string | null;
   description: string | null;
+  course_id?: string | null;
   course_module_id?: string | null;
   course_title?: string | null;
   module_title?: string | null;
+  module_level_code?: string | null;
+  module_order_index?: number | null;
+  course_modules?: CourseLevelOption[];
   effective_features: EffectiveFeatures;
   payment_access?: PaymentAccessState | null;
 }
@@ -61,6 +74,14 @@ export interface LessonMaterial {
 export interface Lesson {
   id: string;
   source?: "shared" | "custom";
+  module_id?: string | null;
+  module_title?: string | null;
+  module_level_code?: string | null;
+  module_order_index?: number | null;
+  level_status?: "previous_level" | "current_level" | "future_level" | "custom";
+  is_unlocked?: boolean;
+  is_completed?: boolean;
+  lock_reason?: string | null;
   title: string;
   original_title?: string;
   description: string | null;

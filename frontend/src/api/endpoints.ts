@@ -142,6 +142,21 @@ export interface AssignmentSummary {
   max_score: number;
   due_at: string | null;
   lesson_id: string | null;
+  lesson_title?: string | null;
+  is_unlocked?: boolean;
+  lock_reason?: string | null;
+}
+
+export interface AvailableCourseLevelsDTO {
+  course_id: string;
+  course_title: string;
+  course_code: string;
+  modules: Array<{
+    id: string;
+    title: string;
+    level_code: string | null;
+    order_index: number;
+  }>;
 }
 
 export interface IeltsQuestionDTO {
@@ -165,6 +180,7 @@ export interface AssignmentDetail {
   id: string;
   title: string;
   instructions: string | null;
+  lesson_id?: string | null;
   assignment_type: AssignmentType;
   max_score: number;
   due_at: string | null;
@@ -517,6 +533,42 @@ export const adminApi = {
 export const lmsApi = {
   listMyGroups: async () => {
     const { data } = await apiClient.get<StudyGroup[]>("/groups");
+    return data;
+  },
+  listAvailableLevels: async (groupId: string) => {
+    const { data } = await apiClient.get<AvailableCourseLevelsDTO[]>(
+      `/groups/${groupId}/available-levels`
+    );
+    return data;
+  },
+  updateGroupLevel: async (groupId: string, course_module_id: string | null) => {
+    const { data } = await apiClient.patch<{
+      group_id: string;
+      course_module_id: string | null;
+      module_title: string | null;
+      module_level_code: string | null;
+      module_order_index: number | null;
+    }>(`/groups/${groupId}/level`, { course_module_id });
+    return data;
+  },
+  updateLessonProgress: async (
+    groupId: string,
+    lessonId: string,
+    payload: { is_completed?: boolean; is_unlocked?: boolean }
+  ) => {
+    const { data } = await apiClient.patch<{
+      group_id: string;
+      lesson_id: string;
+      is_unlocked: boolean;
+      is_completed: boolean;
+    }>(`/groups/${groupId}/lessons/${lessonId}/progress`, payload);
+    return data;
+  },
+  unlockLessonsUpTo: async (groupId: string, lesson_id: string, mark_completed = false) => {
+    const { data } = await apiClient.post<{ group_id: string; unlocked_count: number }>(
+      `/groups/${groupId}/lessons/unlock-up-to`,
+      { lesson_id, mark_completed }
+    );
     return data;
   },
   listReminders: async () => {

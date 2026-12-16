@@ -4,11 +4,12 @@ import { Plus, Trash2, X } from "lucide-react";
 import { getApiErrorMessage } from "../../../api/client";
 import { lmsApi } from "../../../api/endpoints";
 import { useToast } from "../../../components/ui/ToastContext";
-import type { AssignmentType, EffectiveFeatures, IeltsQuestionType } from "../../../types/lms";
+import type { AssignmentType, EffectiveFeatures, IeltsQuestionType, Lesson } from "../../../types/lms";
 
 interface AssignmentBuilderModalProps {
   groupId: string;
   features: EffectiveFeatures;
+  lessons?: Lesson[];
   editingAssignmentId?: string | null;
   onClose: () => void;
   onSaved: () => void;
@@ -37,6 +38,7 @@ const IELTS_TYPES: Array<{ value: IeltsQuestionType; label: string }> = [
 export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
   groupId,
   features,
+  lessons = [],
   editingAssignmentId = null,
   onClose,
   onSaved,
@@ -48,6 +50,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
   const [assignmentType, setAssignmentType] = useState<AssignmentType>("file_upload");
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [lessonId, setLessonId] = useState("");
   const [maxScore, setMaxScore] = useState(100);
   const [dueAt, setDueAt] = useState("");
 
@@ -82,6 +85,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
         setAssignmentType(detail.assignment_type);
         setTitle(detail.title);
         setInstructions(detail.instructions ?? "");
+        setLessonId(detail.lesson_id ?? "");
         setMaxScore(Number(detail.max_score));
         setDueAt(detail.due_at ? detail.due_at.slice(0, 16) : "");
 
@@ -126,6 +130,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
     const payload: Record<string, unknown> = {
       title,
       instructions: instructions || null,
+      lesson_id: lessonId || null,
       assignment_type: assignmentType,
       max_score: maxScore,
       due_at: dueAt ? new Date(dueAt).toISOString() : null,
@@ -277,12 +282,39 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
 
-            <input
-              type="datetime-local"
-              value={dueAt}
-              onChange={(e) => setDueAt(e.target.value)}
-              className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Topshirish muddati (ixtiyoriy)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={dueAt}
+                  onChange={(e) => setDueAt(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Darsga bog&apos;lash (dars &quot;O&apos;tildi&quot; bo&apos;lganda ochiladi)
+                </label>
+                <select
+                  value={lessonId}
+                  onChange={(e) => setLessonId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  <option value="">Umumiy vazifa (doim ochiq)</option>
+                  {lessons
+                    .filter((l) => l.level_status !== "future_level")
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.module_title ? `[${l.module_title}] ` : ""}
+                        {l.title}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
 
             {assignmentType === "python" && (
               <div className="space-y-3 border-t border-slate-200 pt-4">

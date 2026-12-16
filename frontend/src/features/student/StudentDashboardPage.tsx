@@ -107,13 +107,28 @@ export const StudentDashboardPage: React.FC = () => {
                   </div>
                   <h2 className="font-semibold text-slate-900 mt-4">{g.name}</h2>
                   <p className="text-xs text-slate-500 mt-1">{g.subject || g.code}</p>
+                  {g.module_title && (
+                    <span className="inline-block mt-2 text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium">
+                      {g.course_title ? `${g.course_title} → ` : ""}
+                      {g.module_title}
+                    </span>
+                  )}
 
                   {isBlocked && (
                     <div className="mt-3 p-2.5 rounded-lg bg-rose-100/80 text-rose-800 text-xs leading-snug">
                       {pay?.reason || "To'lov qilinmagani sababli darsliklar bloklangan."}
                     </div>
                   )}
-                  {showWarning && (
+                  {!isBlocked && pay?.is_in_grace_period && (
+                    <div className="mt-3 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Yangi talaba haftasi: {pay.grace_period_ends_at} gacha darslar ochiq (
+                        {pay.days_until_block} kun qoldi)
+                      </span>
+                    </div>
+                  )}
+                  {showWarning && !pay?.is_in_grace_period && (
                     <div className="mt-3 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-center gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>

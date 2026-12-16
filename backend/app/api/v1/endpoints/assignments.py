@@ -29,7 +29,8 @@ from app.models.enums import (
     SubmissionStatus,
     UserRole,
 )
-from app.models.lesson import MediaAsset
+from app.models.group import StudyGroup
+from app.models.lesson import Lesson, MediaAsset
 from app.models.submission import (
     IeltsAnswer,
     PythonSubmission,
@@ -38,6 +39,10 @@ from app.models.submission import (
     SubmissionFile,
 )
 from app.models.user import User
+from app.services.lesson_access_service import (
+    get_group_unlocked_lesson_ids,
+    is_lesson_unlocked_for_group,
+)
 
 router = APIRouter(tags=["Assignments & Submissions"])
 
@@ -89,6 +94,24 @@ def _can_reveal_ielts_results(assignment: Assignment, sub: Submission) -> bool:
     return _is_past_due(assignment)
 
 
+async def _ensure_student_lesson_unlocked_for_assignment(
+    db: AsyncSession, assignment: Assignment
+) -> None:
+    if assignment.lesson_id is None:
+        return
+    group = await db.get(StudyGroup, assignment.group_id)
+    lesson = await db.get(Lesson, assignment.lesson_id)
+    if not group or not lesson:
+        return
+    unlock = await is_lesson_unlocked_for_group(db, group, lesson)
+    if not unlock.is_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=unlock.lock_reason
+            or "Ushbu vazifa biriktirilgan dars hali ochilmagan. Ustoz darsni 'O'tildi' deb belgilaganda ochiladi.",
+        )
+
+
 def _tag_client_reported_test_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     tagged: list[dict[str, Any]] = []
     for item in results:
@@ -134,6 +157,7 @@ class CreateAssignmentRequest(BaseModel):
 class UpdateAssignmentRequest(BaseModel):
     title: str | None = None
     instructions: str | None = None
+    lesson_id: uuid.UUID | None = None
     max_score: Decimal | None = None
     due_at: datetime | None = None
     is_published: bool | None = None
@@ -181,17 +205,43 @@ async def list_group_assignments(
     if current_user.role == UserRole.STUDENT:
         stmt = stmt.where(Assignment.is_published.is_(True))
     rows = (await db.scalars(stmt)).all()
-    return [
+
+    linked_lesson_ids = list({a.lesson_id for a in rows if a.lesson_id is not None})
+    unlock_map = (
+        await get_group_unlocked_lesson_ids(db, group_id, linked_lesson_ids)
+        if linked_lesson_ids
+        else {}
+    )
+    lesson_titles = (
         {
+            l.id: l.title
+            for l in (await db.scalars(select(Lesson).where(Lesson.id.in_(linked_lesson_ids)))).all()
+        }
+        if linked_lesson_ids
+        else {}
+    )
+
+    output = []
+    for a in rows:
+        if a.lesson_id is not None and a.lesson_id in unlock_map:
+            unlock = unlock_map[a.lesson_id]
+            is_unlocked = unlock.is_unlocked
+            lock_reason = unlock.lock_reason
+        else:
+            is_unlocked = True
+            lock_reason = None
+        output.append({
             "id": a.id,
             "title": a.title,
             "assignment_type": a.assignment_type,
             "max_score": a.max_score,
             "due_at": a.due_at,
             "lesson_id": a.lesson_id,
-        }
-        for a in rows
-    ]
+            "lesson_title": lesson_titles.get(a.lesson_id) if a.lesson_id else None,
+            "is_unlocked": is_unlocked,
+            "lock_reason": lock_reason,
+        })
+    return output
 
 
 @router.post("/groups/{group_id}/assignments", status_code=status.HTTP_201_CREATED)
@@ -265,6 +315,7 @@ async def get_assignment_detail(
     is_student = current_user.role == UserRole.STUDENT
     if is_student:
         _ensure_student_can_open_assignment(assignment)
+        await _ensure_student_lesson_unlocked_for_assignment(db, assignment)
 
     python_payload = None
     if assignment.python_config:
@@ -304,6 +355,7 @@ async def get_assignment_detail(
         "id": assignment.id,
         "title": assignment.title,
         "instructions": assignment.instructions,
+        "lesson_id": assignment.lesson_id,
         "assignment_type": assignment.assignment_type,
         "max_score": assignment.max_score,
         "due_at": assignment.due_at,
@@ -337,6 +389,8 @@ async def update_assignment(
         assignment.title = body.title
     if body.instructions is not None:
         assignment.instructions = body.instructions
+    if "lesson_id" in body.model_fields_set:
+        assignment.lesson_id = body.lesson_id
     if body.max_score is not None:
         assignment.max_score = body.max_score
     if "due_at" in body.model_fields_set:
@@ -401,6 +455,7 @@ async def get_my_submission(
         raise HTTPException(status_code=404, detail="Assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
     _ensure_student_can_open_assignment(assignment)
+    await _ensure_student_lesson_unlocked_for_assignment(db, assignment)
 
     stmt = (
         select(Submission)
@@ -474,6 +529,7 @@ async def submit_file_assignment(
         raise HTTPException(status_code=404, detail="File upload assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
     _ensure_student_can_submit_assignment(assignment)
+    await _ensure_student_lesson_unlocked_for_assignment(db, assignment)
 
     if not files:
         raise HTTPException(status_code=400, detail="At least one file is required")
@@ -563,6 +619,7 @@ async def submit_python_assignment(
         raise HTTPException(status_code=404, detail="Python assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
     _ensure_student_can_submit_assignment(assignment)
+    await _ensure_student_lesson_unlocked_for_assignment(db, assignment)
 
     existing_count = (
         await db.scalar(
@@ -622,6 +679,7 @@ async def submit_ielts_assignment(
         raise HTTPException(status_code=404, detail="IELTS assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
     _ensure_student_can_submit_assignment(assignment)
+    await _ensure_student_lesson_unlocked_for_assignment(db, assignment)
 
     raw_max_attempts = (assignment.settings_json or {}).get("max_attempts", 1)
     try:

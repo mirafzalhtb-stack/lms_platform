@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import axios from "axios";
-import { ArrowLeft, ClipboardList, Download, FileCode2, FileText, Film, Lock, Receipt } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ClipboardList, Download, FileCode2, FileText, Film, Lock, Receipt } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import { lmsApi, type AssignmentSummary } from "../../api/endpoints";
 import type { Lesson, LessonMaterial, StudyGroup } from "../../types/lms";
@@ -131,49 +131,114 @@ export const LessonPlayerPage: React.FC = () => {
         <div className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
             <h2 className="font-semibold text-sm text-slate-900">Lessons & Materials</h2>
-            {lessons.map((lesson, idx) => (
-              <div key={lesson.id} className="space-y-1">
-                <div className="text-xs font-semibold text-slate-500 uppercase">
-                  Lesson {idx + 1}: {lesson.title}
-                </div>
-                {lesson.materials.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => setActiveMaterial(m)}
-                    className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition ${
-                      activeMaterial?.id === m.id
-                        ? "bg-indigo-50 text-indigo-700 font-medium"
-                        : "hover:bg-slate-50 text-slate-700"
+            {lessons.map((lesson, idx) => {
+              const prevLesson = idx > 0 ? lessons[idx - 1] : null;
+              const showLevelHeader =
+                lesson.module_title && lesson.module_id !== prevLesson?.module_id;
+              const isLocked = lesson.is_unlocked === false;
+              return (
+                <div key={lesson.id} className="space-y-1">
+                  {showLevelHeader && (
+                    <div className="pt-2 first:pt-0 pb-1 border-b border-slate-100 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-indigo-700 uppercase">
+                        {lesson.module_title}
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                          lesson.level_status === "previous_level"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : lesson.level_status === "current_level"
+                              ? "bg-indigo-100 text-indigo-700"
+                              : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {lesson.level_status === "previous_level"
+                          ? "O'tilgan level"
+                          : lesson.level_status === "current_level"
+                            ? "Joriy level"
+                            : "Keyingi level"}
+                      </span>
+                    </div>
+                  )}
+                  <div
+                    className={`text-xs font-semibold flex items-center justify-between gap-1.5 ${
+                      isLocked ? "text-slate-400" : "text-slate-600"
                     }`}
                   >
-                    {m.material_type === "html_presentation" ? (
-                      <FileCode2 className="w-4 h-4 shrink-0" />
-                    ) : m.material_type === "youtube_video" || m.material_type === "server_video" ? (
-                      <Film className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <FileText className="w-4 h-4 shrink-0" />
-                    )}
-                    <span className="truncate">{m.title}</span>
-                  </button>
-                ))}
-              </div>
-            ))}
+                    <span className="truncate flex items-center gap-1.5">
+                      {isLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : lesson.is_completed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : null}
+                      <span>
+                        Lesson {idx + 1}: {lesson.title}
+                      </span>
+                    </span>
+                  </div>
+                  {isLocked ? (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] text-slate-400">
+                      {lesson.lock_reason || "Dars hali ochilmagan"}
+                    </div>
+                  ) : (
+                    lesson.materials.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => setActiveMaterial(m)}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition ${
+                          activeMaterial?.id === m.id
+                            ? "bg-indigo-50 text-indigo-700 font-medium"
+                            : "hover:bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        {m.material_type === "html_presentation" ? (
+                          <FileCode2 className="w-4 h-4 shrink-0" />
+                        ) : m.material_type === "youtube_video" || m.material_type === "server_video" ? (
+                          <Film className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <FileText className="w-4 h-4 shrink-0" />
+                        )}
+                        <span className="truncate">{m.title}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
             <h2 className="font-semibold text-sm text-slate-900 flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-indigo-600" /> Assignments
             </h2>
-            {assignments.map((a) => (
-              <Link
-                key={a.id}
-                to={`/student/assignments/${a.id}`}
-                className="block p-2.5 rounded-lg border border-slate-200 hover:border-indigo-300 transition"
-              >
-                <div className="text-xs font-medium text-slate-900">{a.title}</div>
-                <div className="text-[11px] text-slate-500 uppercase mt-0.5">{a.assignment_type}</div>
-              </Link>
-            ))}
+            {assignments.map((a) =>
+              a.is_unlocked === false ? (
+                <div
+                  key={a.id}
+                  className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 opacity-75 space-y-1"
+                >
+                  <div className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{a.title}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {a.lesson_title ? `${a.lesson_title} darsi o'tilganda ochiladi` : "Dars o'tilganda ochiladi"}
+                  </div>
+                </div>
+              ) : (
+                <Link
+                  key={a.id}
+                  to={`/student/assignments/${a.id}`}
+                  className="block p-2.5 rounded-lg border border-slate-200 hover:border-indigo-300 transition"
+                >
+                  <div className="text-xs font-medium text-slate-900">{a.title}</div>
+                  <div className="text-[11px] text-slate-500 uppercase mt-0.5">
+                    {a.assignment_type}
+                    {a.lesson_title ? ` • ${a.lesson_title}` : ""}
+                  </div>
+                </Link>
+              )
+            )}
             {assignments.length === 0 && <p className="text-xs text-slate-400">No assignments yet.</p>}
           </div>
         </div>

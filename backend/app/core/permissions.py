@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import decode_token
+from app.models.course import CourseModule
 from app.models.enums import EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.lesson import Lesson
 from app.models.user import User
 from app.services.feature_service import resolve_group_features
+from app.services.lesson_access_service import classify_module_level, is_lesson_unlocked_for_group
 from app.services.payment_service import evaluate_student_group_access
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -132,14 +134,36 @@ async def ensure_lesson_access(
 
     if lesson.group_id is not None:
         await ensure_group_access(db, user, lesson.group_id, require_teach_access=require_teach_access)
+        if user.role == UserRole.STUDENT:
+            group = await db.get(StudyGroup, lesson.group_id)
+            if group:
+                unlock = await is_lesson_unlocked_for_group(db, group, lesson)
+                if not unlock.is_unlocked:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=unlock.lock_reason or "Ushbu dars hali ochilmagan.",
+                    )
         return
 
     if override_group_id is not None:
         await ensure_group_access(db, user, override_group_id, require_teach_access=require_teach_access)
+        if user.role == UserRole.STUDENT:
+            group = await db.get(StudyGroup, override_group_id)
+            if group:
+                unlock = await is_lesson_unlocked_for_group(db, group, lesson)
+                if not unlock.is_unlocked:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=unlock.lock_reason or "Ushbu dars hali ochilmagan.",
+                    )
         return
 
     if lesson.course_module_id is None:
         raise HTTPException(status_code=404, detail="Lesson scope not found")
+
+    lesson_mod = await db.get(CourseModule, lesson.course_module_id)
+    if not lesson_mod:
+        raise HTTPException(status_code=404, detail="Course module not found")
 
     if user.role == UserRole.TEACHER:
         if require_teach_access:
@@ -147,45 +171,72 @@ async def ensure_lesson_access(
                 status_code=403,
                 detail="Only Super Admin can edit master shared course materials; use group-specific additions instead.",
             )
-        assigned = await db.scalar(
-            select(GroupTeacher.id)
-            .join(StudyGroup, StudyGroup.id == GroupTeacher.group_id)
-            .where(
-                GroupTeacher.teacher_id == user.id,
-                StudyGroup.course_module_id == lesson.course_module_id,
+        teacher_groups = (
+            await db.scalars(
+                select(StudyGroup)
+                .join(GroupTeacher, GroupTeacher.group_id == StudyGroup.id)
+                .join(CourseModule, CourseModule.id == StudyGroup.course_module_id)
+                .where(
+                    GroupTeacher.teacher_id == user.id,
+                    CourseModule.course_id == lesson_mod.course_id,
+                )
             )
-        )
-        if not assigned:
-            raise HTTPException(status_code=403, detail="Teacher does not have a group on this course level")
+        ).all()
+        if not teacher_groups:
+            raise HTTPException(status_code=403, detail="Teacher does not have a group on this course")
         return
 
     if require_teach_access:
         raise HTTPException(status_code=403, detail="Teacher privileges required")
 
-    group_ids = (
+    student_groups = (
         await db.scalars(
-            select(GroupEnrollment.group_id)
-            .join(StudyGroup, StudyGroup.id == GroupEnrollment.group_id)
+            select(StudyGroup)
+            .join(GroupEnrollment, GroupEnrollment.group_id == StudyGroup.id)
+            .join(CourseModule, CourseModule.id == StudyGroup.course_module_id)
             .where(
                 GroupEnrollment.student_id == user.id,
                 GroupEnrollment.status == EnrollmentStatus.ACTIVE,
-                StudyGroup.course_module_id == lesson.course_module_id,
+                CourseModule.course_id == lesson_mod.course_id,
             )
         )
     ).all()
-    if not group_ids:
-        raise HTTPException(status_code=403, detail="Student is not enrolled in a group using this course level")
+    if not student_groups:
+        raise HTTPException(status_code=403, detail="Student is not enrolled in a group using this course")
 
     last_block_reason: str | None = None
-    for gid in group_ids:
-        access = await evaluate_student_group_access(db, user.id, gid)
-        if not access.is_blocked:
-            return
-        last_block_reason = access.reason
+    last_lock_reason: str | None = None
+    had_payment_block = False
+    for grp in student_groups:
+        grp_mod = await db.get(CourseModule, grp.course_module_id) if grp.course_module_id else None
+        if not grp_mod or classify_module_level(lesson_mod, grp_mod) == "future_level":
+            last_lock_reason = "Keyingi level darsi — guruh ushbu darajaga o'tkazilganda ochiladi."
+            continue
 
+        access = await evaluate_student_group_access(db, user.id, grp.id)
+        if access.is_blocked:
+            had_payment_block = True
+            last_block_reason = access.reason
+            continue
+
+        unlock = await is_lesson_unlocked_for_group(db, grp, lesson)
+        if unlock.is_unlocked:
+            return
+        last_lock_reason = unlock.lock_reason
+
+    if had_payment_block and not last_lock_reason:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=last_block_reason or "Tuition payment required to access course materials.",
+        )
+    if had_payment_block and last_block_reason:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=last_block_reason,
+        )
     raise HTTPException(
-        status_code=status.HTTP_402_PAYMENT_REQUIRED,
-        detail=last_block_reason or "Tuition payment required to access course materials.",
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=last_lock_reason or "Ushbu dars hali ochilmagan.",
     )
 
 

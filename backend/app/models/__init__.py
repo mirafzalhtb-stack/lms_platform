@@ -1,7 +1,7 @@
 from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
 from app.models.attendance import AttendanceRecord
 from app.models.base import Base
-from app.models.course import Course, CourseModule, GroupLessonCustomization
+from app.models.course import Course, CourseModule, GroupLessonCustomization, GroupLessonProgress
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.lesson import Lesson, LessonMaterial, MediaAsset, VideoReminderQuestion
 from app.models.payment import PaymentSettings, PaymentSubmission, StudentPayment
@@ -15,6 +15,7 @@ __all__ = [
     "Course",
     "CourseModule",
     "GroupLessonCustomization",
+    "GroupLessonProgress",
     "User",
     "TeacherFeaturePermission",
     "RefreshToken",

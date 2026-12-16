@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -82,6 +83,40 @@ class GroupLessonCustomization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     custom_title: Mapped[Optional[str]] = mapped_column(String(220), nullable=True)
     custom_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class GroupLessonProgress(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Tracks per-group lesson unlock & completion ('O'tildi') status for shared and custom lessons."""
+
+    __tablename__ = "group_lesson_progress"
+    __table_args__ = (
+        UniqueConstraint("group_id", "lesson_id", name="uq_group_lesson_progress"),
+        Index("ix_group_lesson_progress_group", "group_id"),
+    )
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("study_groups.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    lesson_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("lessons.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    is_unlocked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    is_completed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

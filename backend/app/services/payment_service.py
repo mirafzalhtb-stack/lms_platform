@@ -5,7 +5,7 @@ import io
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -30,6 +30,9 @@ EXEMPT_TOKENS = {"exempt", "free", "grant", "bepul", "ozod", "льгота"}
 PARTIAL_TOKENS = {"partial", "qisman", "частично"}
 
 
+NEW_STUDENT_GRACE_DAYS = 7
+
+
 @dataclass(frozen=True)
 class PaymentAccessState:
     is_blocked: bool
@@ -39,6 +42,8 @@ class PaymentAccessState:
     access_override: str
     days_until_block: int | None
     reason: str | None
+    is_in_grace_period: bool = False
+    grace_period_ends_at: str | None = None
 
 
 def current_billing_month(today: date | None = None) -> str:
@@ -66,8 +71,11 @@ async def evaluate_student_group_access(
     """
     Monthly tuition rule:
       - Wait until `default_due_day` (default 15th of the month).
-      - If student has NOT paid for the current billing month after the due_day, lessons are blocked.
-      - Super Admin can override per enrollment via `force_unlock` or `force_lock`.
+      - Newly enrolled students automatically get a 7-day grace period from their enrollment date
+        (even if they join after the 15th of the month).
+      - If student has NOT paid for the current billing month after both the grace period and due_day,
+        lessons are blocked.
+      - Admin/Super Admin can override per enrollment via `force_unlock` or `force_lock`.
     """
     d = today or datetime.now(timezone.utc).date()
     month = current_billing_month(d)
@@ -130,6 +138,28 @@ async def evaluate_student_group_access(
             days_until_block=None,
             reason=None,
         )
+
+    # New student 7-day grace period from their enrollment date
+    if enrollment and enrollment.enrolled_at:
+        enrolled_date = (
+            enrollment.enrolled_at.date()
+            if isinstance(enrollment.enrolled_at, datetime)
+            else enrollment.enrolled_at
+        )
+        grace_ends_date = enrolled_date + timedelta(days=NEW_STUDENT_GRACE_DAYS)
+        if d < grace_ends_date:
+            grace_days_left = (grace_ends_date - d).days
+            return PaymentAccessState(
+                is_blocked=False,
+                billing_month=month,
+                due_day=settings.default_due_day,
+                payment_status=pay_status.value,
+                access_override=override.value,
+                days_until_block=grace_days_left,
+                reason=None,
+                is_in_grace_period=True,
+                grace_period_ends_at=grace_ends_date.isoformat(),
+            )
 
     if settings.auto_block_enabled and d.day > settings.default_due_day:
         return PaymentAccessState(
