@@ -276,6 +276,9 @@ export interface ScheduleEntryItem {
   group_id: string;
   group_name: string;
   group_code: string;
+  subject?: string | null;
+  course_title?: string | null;
+  module_title?: string | null;
   teacher_id: string | null;
   teacher_name: string | null;
   day_of_week: number;

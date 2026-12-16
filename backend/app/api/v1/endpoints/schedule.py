@@ -10,8 +10,9 @@ from sqlalchemy.orm import joinedload
 
 from app.core.database import get_db
 from app.core.permissions import ensure_group_access, get_current_user, require_roles
+from app.models.course import CourseModule
 from app.models.enums import EnrollmentStatus, UserRole
-from app.models.group import GroupEnrollment, GroupTeacher
+from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.schedule import ScheduleEntry
 from app.models.user import User
 
@@ -51,7 +52,12 @@ async def list_schedule(
 ):
     stmt = (
         select(ScheduleEntry)
-        .options(joinedload(ScheduleEntry.group), joinedload(ScheduleEntry.teacher))
+        .options(
+            joinedload(ScheduleEntry.group)
+            .joinedload(StudyGroup.course_module)
+            .joinedload(CourseModule.course),
+            joinedload(ScheduleEntry.teacher),
+        )
         .where(ScheduleEntry.is_active.is_(True))
         .order_by(ScheduleEntry.day_of_week.asc(), ScheduleEntry.start_time.asc())
     )
@@ -76,12 +82,20 @@ async def list_schedule(
         stmt = stmt.where(ScheduleEntry.group_id == group_id)
 
     rows = (await db.scalars(stmt)).all()
-    return [
-        {
+    results = []
+    for e in rows:
+        grp = e.group
+        mod = grp.course_module if grp else None
+        course = mod.course if mod else None
+        subject = (grp.subject if grp and grp.subject else None) or (course.title if course else None)
+        results.append({
             "id": e.id,
             "group_id": e.group_id,
-            "group_name": e.group.name if e.group else "",
-            "group_code": e.group.code if e.group else "",
+            "group_name": grp.name if grp else "",
+            "group_code": grp.code if grp else "",
+            "subject": subject,
+            "course_title": course.title if course else None,
+            "module_title": mod.title if mod else None,
             "teacher_id": e.teacher_id,
             "teacher_name": e.teacher.full_name if e.teacher else None,
             "day_of_week": e.day_of_week,
@@ -89,9 +103,8 @@ async def list_schedule(
             "end_time": e.end_time.strftime("%H:%M"),
             "room_or_link": e.room_or_link,
             "note": e.note,
-        }
-        for e in rows
-    ]
+        })
+    return results
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
