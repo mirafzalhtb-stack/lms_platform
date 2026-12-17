@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from app.models.enums import EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.lesson import Lesson
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 from app.services.feature_service import resolve_group_features
 from app.services.lesson_access_service import (
     classify_module_level,
@@ -590,6 +591,7 @@ async def update_lesson(
 @router.delete("/lessons/{lesson_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_lesson(
     lesson_id: uuid.UUID,
+    request: Request,
     current_user: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -601,7 +603,18 @@ async def delete_lesson(
     elif current_user.role != UserRole.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="Only Super Admin can delete master shared lessons")
 
+    lesson_title = lesson.title
+    lesson_group_id = lesson.group_id
     await db.delete(lesson)
+    await audit(
+        db,
+        current_user,
+        "lesson.delete",
+        ("lesson", lesson_id),
+        f"{role_label_uz(current_user.role)} {current_user.full_name} '{lesson_title}' darsini o'chirdi",
+        changes={"title": {"old": lesson_title, "new": None}, "group_id": {"old": lesson_group_id, "new": None}},
+        request=request,
+    )
     await db.commit()
 
 

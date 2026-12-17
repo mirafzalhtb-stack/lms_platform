@@ -1,5 +1,6 @@
 from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
 from app.models.attendance import AttendanceRecord
+from app.models.audit import AuditLog
 from app.models.base import Base
 from app.models.center import Announcement, AnnouncementRead, AssignmentTemplate, StudentRequest
 from app.models.course import Course, CourseModule, GroupLessonCustomization, GroupLessonProgress

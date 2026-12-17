@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from app.models.enums import EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.lesson import Lesson
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 
 router = APIRouter(tags=["Courses & Level Modules"])
 
@@ -342,13 +343,24 @@ async def create_course(
 @router.delete("/courses/{course_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_course(
     course_id: uuid.UUID,
-    _: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    request: Request,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
     course = await db.get(Course, course_id)
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
+    title, code = course.title, course.code
     await db.delete(course)
+    await audit(
+        db,
+        actor,
+        "course.delete",
+        ("course", course_id),
+        f"{role_label_uz(actor.role)} {actor.full_name} '{title}' ({code}) kursini o'chirdi",
+        changes={"title": {"old": title, "new": None}, "code": {"old": code, "new": None}},
+        request=request,
+    )
     await db.commit()
 
 

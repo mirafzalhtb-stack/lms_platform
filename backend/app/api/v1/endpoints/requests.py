@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,7 @@ from app.models.center import StudentRequest
 from app.models.enums import AccessOverride, EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 
 router = APIRouter(prefix="/requests", tags=["Student Requests / Arizalar"])
 
@@ -158,6 +159,7 @@ async def list_student_requests(
 async def review_student_request(
     request_id: uuid.UUID,
     body: ReviewStudentRequestBody,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.TEACHER)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -209,6 +211,8 @@ async def review_student_request(
             )
         )
         if enrollment:
+            old_override = enrollment.access_override.value if enrollment.access_override else None
+            old_until = enrollment.access_override_until
             requested_days = body.extra_days if body.extra_days is not None else req.extra_days
             extension_days = min(
                 MAX_EXTENSION_DAYS,
@@ -218,7 +222,34 @@ async def review_student_request(
             enrollment.access_override_until = now + timedelta(days=extension_days)
             access_override_until = enrollment.access_override_until
             auto_unlocked = True
+            await audit(
+                db,
+                actor,
+                "enrollment.access_override",
+                ("group_enrollment", enrollment.id),
+                f"{role_label_uz(actor.role)} {actor.full_name} to'lov muddatini uzaytirish arizasi bo'yicha darslarni {extension_days} kunga ochdi",
+                changes={
+                    "access_override": {"old": old_override, "new": AccessOverride.FORCE_UNLOCK.value},
+                    "access_override_until": {"old": old_until, "new": access_override_until},
+                },
+                request=request,
+            )
 
+    req_action = "request.approve" if body.action == "approve" else "request.reject"
+    req_verb = "tasdiqladi" if body.action == "approve" else "rad etdi"
+    await audit(
+        db,
+        actor,
+        req_action,
+        ("student_request", req.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} '{req.title}' ({req.request_type}) arizasini {req_verb}",
+        changes={
+            "status": {"old": "pending", "new": req.status},
+            "review_note": {"old": None, "new": req.review_note},
+            "access_override_until": {"old": None, "new": access_override_until},
+        },
+        request=request,
+    )
     await db.commit()
     return {
         "id": req.id,

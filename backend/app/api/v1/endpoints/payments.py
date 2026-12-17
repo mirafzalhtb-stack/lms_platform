@@ -30,6 +30,7 @@ from app.models.group import GroupEnrollment, StudyGroup
 from app.models.lesson import MediaAsset
 from app.models.payment import PaymentSubmission, StudentPayment
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 from app.services.crm_import_service import (
     crm_sync_lock,
     fetch_google_sheet_xlsx,
@@ -138,10 +139,11 @@ async def get_payment_settings(db: AsyncSession = Depends(get_db)):
 
 @router.put(
     "/admin/payments/settings",
-    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
 )
 async def update_payment_settings(
     body: PaymentSettingsUpdate,
+    request: Request,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
     try:
@@ -156,10 +158,25 @@ async def update_payment_settings(
     data["payment_link"] = safe_pay_link
     data["payment_instructions"] = sanitize_text(body.payment_instructions, max_length=2000)
 
+    changes: dict[str, dict[str, object]] = {}
     for field, value in data.items():
         if field == "webhook_secret" and not value:
             continue
+        old_val = getattr(s, field, None)
+        if old_val != value:
+            changes[field] = {"old": old_val, "new": value}
         setattr(s, field, value)
+
+    if changes:
+        await audit(
+            db,
+            actor,
+            "payment.settings_update",
+            ("payment_settings", s.id),
+            f"{role_label_uz(actor.role)} {actor.full_name} to'lov sozlamalarini yangiladi",
+            changes=changes,
+            request=request,
+        )
     await db.commit()
     return {"status": "updated", **data}
 
@@ -218,6 +235,7 @@ async def payments_overview(
 @router.put("/admin/payments/record")
 async def upsert_student_payment(
     body: UpsertPaymentRequest,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -229,6 +247,8 @@ async def upsert_student_payment(
         else StudentPayment.group_id.is_(None),
     )
     record = await db.scalar(stmt)
+    old_status = record.status.value if record and record.status else None
+    old_amount = record.amount_paid if record else None
     if not record:
         record = StudentPayment(
             student_id=body.student_id,
@@ -247,24 +267,53 @@ async def upsert_student_payment(
     elif body.status == PaymentStatus.UNPAID:
         record.paid_at = None
 
+    await db.flush()
+    student = await db.get(User, body.student_id)
+    student_label = student.full_name if student else str(body.student_id)
+    await audit(
+        db,
+        actor,
+        "payment.update",
+        ("student_payment", record.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} {student_label} ning {body.billing_month} oyi to'lovini {old_status or 'yoq'} dan {body.status.value} ga o'zgartirdi",
+        changes={
+            "status": {"old": old_status, "new": body.status.value},
+            "amount_paid": {"old": old_amount, "new": body.amount_paid},
+            "billing_month": {"old": None, "new": body.billing_month},
+        },
+        request=request,
+    )
     await db.commit()
     return {"id": record.id, "status": record.status, "billing_month": record.billing_month}
 
 
-@router.patch(
-    "/admin/payments/enrollments/{enrollment_id}/access-override",
-    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN))],
-)
+@router.patch("/admin/payments/enrollments/{enrollment_id}/access-override")
 async def set_enrollment_access_override(
     enrollment_id: uuid.UUID,
     body: AccessOverrideRequest,
+    request: Request,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
     enrollment = await db.get(GroupEnrollment, enrollment_id)
     if not enrollment:
         raise HTTPException(status_code=404, detail="Enrollment not found")
+    old_override = enrollment.access_override.value if enrollment.access_override else None
+    old_until = enrollment.access_override_until
     enrollment.access_override = body.access_override
     enrollment.access_override_until = None
+    await audit(
+        db,
+        actor,
+        "enrollment.access_override",
+        ("group_enrollment", enrollment.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} darsga kirish ruxsatini {old_override} dan {body.access_override.value} ga o'zgartirdi",
+        changes={
+            "access_override": {"old": old_override, "new": body.access_override.value},
+            "access_override_until": {"old": old_until, "new": None},
+        },
+        request=request,
+    )
     await db.commit()
     return {"enrollment_id": enrollment.id, "access_override": enrollment.access_override}
 
@@ -272,6 +321,7 @@ async def set_enrollment_access_override(
 @router.post("/admin/payments/sync-crm-sheet")
 async def sync_full_crm_from_google_sheet(
     body: FullCrmSheetSyncRequest,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -289,13 +339,25 @@ async def sync_full_crm_from_google_sheet(
     try:
         async with crm_sync_lock:
             xlsx_bytes = await fetch_google_sheet_xlsx(target_url)
-            return await import_full_crm_workbook(
+            result = await import_full_crm_workbook(
                 db,
                 xlsx_bytes,
                 admin_id=actor.id,
                 import_attendance=body.import_attendance,
                 import_payments=body.import_payments,
             )
+            counts_only = dict(result.get("counts") or {}) if isinstance(result, dict) else {}
+            await audit(
+                db,
+                actor,
+                "crm.import",
+                ("crm_sync", None),
+                f"{role_label_uz(actor.role)} {actor.full_name} Google Sheets CRM importini bajardi",
+                changes={"counts": {"old": None, "new": counts_only}},
+                request=request,
+            )
+            await db.commit()
+            return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -305,6 +367,7 @@ async def sync_full_crm_from_google_sheet(
 @router.post("/admin/payments/sync-google-sheet")
 async def sync_from_google_sheet(
     body: GoogleSheetSyncRequest,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -318,13 +381,28 @@ async def sync_from_google_sheet(
 
     try:
         csv_text = await fetch_google_sheet_csv(target_url)
-        return await sync_payments_from_csv(
+        summary = await sync_payments_from_csv(
             db,
             csv_text,
             settings,
             default_month=body.default_month,
             admin_id=actor.id,
         )
+        await audit(
+            db,
+            actor,
+            "payment.google_sheets_sync",
+            ("payment_sync", None),
+            f"{role_label_uz(actor.role)} {actor.full_name} Google Sheets to'lovlarini sinxronizatsiya qildi ({summary.get('synced_rows', 0)} qator)",
+            changes={
+                "synced_rows": {"old": None, "new": summary.get("synced_rows", 0)},
+                "paid_or_exempt": {"old": None, "new": summary.get("paid_or_exempt", 0)},
+                "unpaid_or_partial": {"old": None, "new": summary.get("unpaid_or_partial", 0)},
+            },
+            request=request,
+        )
+        await db.commit()
+        return summary
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -333,6 +411,7 @@ async def sync_from_google_sheet(
 
 @router.post("/admin/payments/import-csv")
 async def import_payments_csv(
+    request: Request,
     default_month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     file: UploadFile = File(...),
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
@@ -350,13 +429,28 @@ async def import_payments_csv(
     raw = bytes(chunks)
     try:
         csv_text = raw.decode("utf-8-sig")
-        return await sync_payments_from_csv(
+        summary = await sync_payments_from_csv(
             db,
             csv_text,
             settings,
             default_month=default_month,
             admin_id=actor.id,
         )
+        await audit(
+            db,
+            actor,
+            "payment.csv_import",
+            ("payment_sync", None),
+            f"{role_label_uz(actor.role)} {actor.full_name} CSV orqali to'lovlarni import qildi ({summary.get('synced_rows', 0)} qator)",
+            changes={
+                "synced_rows": {"old": None, "new": summary.get("synced_rows", 0)},
+                "paid_or_exempt": {"old": None, "new": summary.get("paid_or_exempt", 0)},
+                "unpaid_or_partial": {"old": None, "new": summary.get("unpaid_or_partial", 0)},
+            },
+            request=request,
+        )
+        await db.commit()
+        return summary
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -442,6 +536,7 @@ async def get_receipt_file(
 async def review_payment_receipt(
     receipt_id: uuid.UUID,
     body: ReviewReceiptRequest,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -449,6 +544,7 @@ async def review_payment_receipt(
     if not sub:
         raise HTTPException(status_code=404, detail="Payment receipt not found")
 
+    old_review_status = sub.review_status.value if sub.review_status else None
     now = datetime.now(timezone.utc)
     sub.reviewed_by_id = actor.id
     sub.reviewed_at = now
@@ -481,6 +577,24 @@ async def review_payment_receipt(
     else:
         sub.review_status = ReceiptReviewStatus.REJECTED
 
+    rec_action = "payment.receipt_approve" if body.action == "approve" else "payment.receipt_reject"
+    rec_verb = "tasdiqladi" if body.action == "approve" else "rad etdi"
+    student = await db.get(User, sub.student_id)
+    student_label = student.full_name if student else str(sub.student_id)
+    await audit(
+        db,
+        actor,
+        rec_action,
+        ("payment_submission", sub.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} {student_label} ning {sub.billing_month} oyi to'lov chekini {rec_verb}",
+        changes={
+            "review_status": {"old": old_review_status, "new": sub.review_status.value},
+            "amount": {"old": None, "new": sub.amount},
+            "billing_month": {"old": None, "new": sub.billing_month},
+            "review_note": {"old": None, "new": sub.review_note},
+        },
+        request=request,
+    )
     await db.commit()
     return {"id": sub.id, "review_status": sub.review_status.value}
 

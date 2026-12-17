@@ -18,6 +18,7 @@ from app.api.v1.endpoints import (
     announcements,
     assignments,
     attendance,
+    audit,
     auth,
     courses,
     lessons,
@@ -171,6 +172,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         analytics.router,
         announcements.router,
         templates.router,
+        audit.router,
     ):
         application.include_router(router, prefix=active_settings.API_V1_PREFIX)
 

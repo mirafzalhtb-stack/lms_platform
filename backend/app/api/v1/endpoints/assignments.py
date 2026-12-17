@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +40,7 @@ from app.models.submission import (
     SubmissionFile,
 )
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 from app.services.lesson_access_service import (
     get_group_unlocked_lesson_ids,
     is_lesson_unlocked_for_group,
@@ -1088,6 +1089,7 @@ async def download_submission_file(
 async def grade_submission(
     submission_id: uuid.UUID,
     body: GradeSubmissionRequest,
+    request: Request,
     teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1107,11 +1109,37 @@ async def grade_submission(
             detail=f"Score must be between 0 and {sub.assignment.max_score}",
         )
 
+    old_score = sub.score
+    old_status = sub.status.value if sub.status else None
     sub.score = body.score
     sub.teacher_feedback = sanitize_text(body.teacher_feedback, max_length=4000)
     sub.status = SubmissionStatus.GRADED
     sub.graded_by_id = teacher.id
     sub.graded_at = datetime.now(timezone.utc)
+
+    group = await db.get(StudyGroup, sub.assignment.group_id)
+    student = await db.get(User, sub.student_id)
+    group_label = group.name if group else str(sub.assignment.group_id)
+    student_label = student.full_name if student else str(sub.student_id)
+    action = "grade.create" if old_score is None else "grade.update"
+    if old_score is None:
+        summary = f"{role_label_uz(teacher.role)} {teacher.full_name} '{group_label}' guruhida {student_label} ga {body.score} ball qo'ydi"
+    else:
+        summary = f"{role_label_uz(teacher.role)} {teacher.full_name} '{group_label}' guruhida {student_label} bahosini {old_score} dan {body.score} ga o'zgartirdi"
+    await audit(
+        db,
+        teacher,
+        action,
+        ("submission", sub.id),
+        summary,
+        changes={
+            "score": {"old": old_score, "new": body.score},
+            "status": {"old": old_status, "new": SubmissionStatus.GRADED.value},
+            "assignment_id": {"old": None, "new": sub.assignment_id},
+            "student_id": {"old": None, "new": sub.student_id},
+        },
+        request=request,
+    )
     await db.commit()
     return {"submission_id": sub.id, "score": sub.score, "status": sub.status}
 
@@ -1272,6 +1300,7 @@ async def grade_student_direct(
     assignment_id: uuid.UUID,
     student_id: uuid.UUID,
     body: GradeSubmissionRequest,
+    request: Request,
     teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.ADMIN, UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1304,6 +1333,8 @@ async def grade_student_direct(
         .limit(1)
     )
     now = datetime.now(timezone.utc)
+    old_score = sub.score if sub else None
+    old_status = sub.status.value if sub and sub.status else None
     if not sub:
         sub = Submission(
             assignment_id=assignment_id,
@@ -1319,6 +1350,30 @@ async def grade_student_direct(
     sub.status = SubmissionStatus.GRADED
     sub.graded_by_id = teacher.id
     sub.graded_at = now
+
+    group = await db.get(StudyGroup, assignment.group_id)
+    student = await db.get(User, student_id)
+    group_label = group.name if group else str(assignment.group_id)
+    student_label = student.full_name if student else str(student_id)
+    action = "grade.create" if old_score is None else "grade.update"
+    if old_score is None:
+        summary = f"{role_label_uz(teacher.role)} {teacher.full_name} '{group_label}' guruhida {student_label} ga {body.score} ball qo'ydi"
+    else:
+        summary = f"{role_label_uz(teacher.role)} {teacher.full_name} '{group_label}' guruhida {student_label} bahosini {old_score} dan {body.score} ga o'zgartirdi"
+    await audit(
+        db,
+        teacher,
+        action,
+        ("submission", sub.id),
+        summary,
+        changes={
+            "score": {"old": old_score, "new": body.score},
+            "status": {"old": old_status, "new": SubmissionStatus.GRADED.value},
+            "assignment_id": {"old": None, "new": assignment_id},
+            "student_id": {"old": None, "new": student_id},
+        },
+        request=request,
+    )
     await db.commit()
     return {"submission_id": sub.id, "student_id": student_id, "score": sub.score, "status": sub.status}
 
@@ -1327,6 +1382,7 @@ async def grade_student_direct(
 async def auto_grade_assignment(
     assignment_id: uuid.UUID,
     body: AutoGradeRequest,
+    request: Request,
     teacher: User = Depends(require_roles(UserRole.TEACHER, UserRole.ADMIN, UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1414,6 +1470,21 @@ async def auto_grade_assignment(
             sub.teacher_feedback = feedback
         graded_count += 1
 
+    group = await db.get(StudyGroup, assignment.group_id)
+    group_label = group.name if group else str(assignment.group_id)
+    await audit(
+        db,
+        teacher,
+        "grade.bulk",
+        ("assignment", assignment.id),
+        f"{role_label_uz(teacher.role)} {teacher.full_name} '{group_label}' guruhida '{assignment.title}' topshirig'ini ommaviy baholadi ({graded_count} baholandi, {missing_zero_count} ta 0 ball)",
+        changes={
+            "mode": {"old": None, "new": body.mode},
+            "graded_count": {"old": 0, "new": graded_count},
+            "missing_zero_count": {"old": 0, "new": missing_zero_count},
+        },
+        request=request,
+    )
     await db.commit()
     return {
         "assignment_id": assignment_id,

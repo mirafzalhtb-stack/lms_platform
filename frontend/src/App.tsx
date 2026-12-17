@@ -9,6 +9,7 @@ import { ToastProvider } from "./components/ui/ToastContext";
 import { LoginPage } from "./features/auth/LoginPage";
 import { ChangePasswordPage } from "./features/auth/ChangePasswordPage";
 import { AdminDashboardPage } from "./features/admin/AdminDashboardPage";
+import { AuditLogsPage } from "./features/admin/AuditLogsPage";
 import { TeacherDashboardPage } from "./features/teacher/TeacherDashboardPage";
 import { GroupLessonBuilderPage } from "./features/teacher/GroupLessonBuilderPage";
 import { SubmissionsReviewPage } from "./features/teacher/SubmissionsReviewPage";
@@ -198,6 +199,17 @@ export const App: React.FC = () => {
                 <RoleGuard allowed={["student"]}>
                   <AppShell>
                     <StudentLeaderboardPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+
+            <Route
+              path="/audit-logs"
+              element={
+                <RoleGuard allowed={["super_admin"]}>
+                  <AppShell>
+                    <AuditLogsPage />
                   </AppShell>
                 </RoleGuard>
               }

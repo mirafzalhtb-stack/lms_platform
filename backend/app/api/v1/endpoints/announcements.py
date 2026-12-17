@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,7 @@ from app.models.center import Announcement, AnnouncementRead
 from app.models.enums import EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 
 router = APIRouter(prefix="/announcements", tags=["Announcements / Bildirishnomalar"])
 
@@ -155,6 +156,7 @@ async def list_announcements(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_announcement(
     body: CreateAnnouncementRequest,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.TEACHER)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -186,6 +188,21 @@ async def create_announcement(
         created_by_id=actor.id,
     )
     db.add(ann)
+    await db.flush()
+    await audit(
+        db,
+        actor,
+        "announcement.create",
+        ("announcement", ann.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} '{ann.title}' e'lonini yaratdi (auditoriya: {ann.target_scope})",
+        changes={
+            "title": {"old": None, "new": ann.title},
+            "priority": {"old": None, "new": ann.priority},
+            "target_scope": {"old": None, "new": ann.target_scope},
+            "target_group_id": {"old": None, "new": ann.target_group_id},
+        },
+        request=request,
+    )
     await db.commit()
     return {"id": ann.id, "title": ann.title}
 
@@ -250,6 +267,7 @@ async def mark_all_announcements_read(
 @router.delete("/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_announcement(
     announcement_id: uuid.UUID,
+    request: Request,
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.TEACHER)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -258,5 +276,16 @@ async def delete_announcement(
         raise HTTPException(status_code=404, detail="E'lon topilmadi")
     if actor.role == UserRole.TEACHER and ann.created_by_id != actor.id:
         raise HTTPException(status_code=403, detail="Faqat o'zingiz yaratgan e'lonni o'chira olasiz")
+    ann_title = ann.title
+    ann_scope = ann.target_scope
     await db.delete(ann)
+    await audit(
+        db,
+        actor,
+        "announcement.delete",
+        ("announcement", announcement_id),
+        f"{role_label_uz(actor.role)} {actor.full_name} '{ann_title}' e'lonini o'chirdi",
+        changes={"title": {"old": ann_title, "new": None}, "target_scope": {"old": ann_scope, "new": None}},
+        request=request,
+    )
     await db.commit()

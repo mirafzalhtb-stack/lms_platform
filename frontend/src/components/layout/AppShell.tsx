@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   Code2,
+  FileClock,
   GraduationCap,
   LayoutDashboard,
   LogOut,
@@ -85,7 +86,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
               { to: "/analytics", label: "Ko'rsatkichlar & Qaydnoma", icon: BarChart3 },
               ...(user.role === "super_admin"
-                ? [{ to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked }]
+                ? [
+                    { to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked },
+                    { to: "/audit-logs", label: "Audit jurnali", icon: FileClock },
+                  ]
                 : []),
             ],
           },
@@ -147,7 +151,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             ? "Talabalar ko'rsatkichi"
             : location.pathname.startsWith("/templates")
               ? "Topshiriqlar bazasi"
-              : location.pathname.startsWith("/student/leaderboard")
+              : location.pathname.startsWith("/audit-logs")
+                ? "Audit jurnali"
+                : location.pathname.startsWith("/student/leaderboard")
                 ? "Guruh Reytingi"
                 : location.pathname.startsWith("/admin")
                   ? "Boshqaruv paneli"

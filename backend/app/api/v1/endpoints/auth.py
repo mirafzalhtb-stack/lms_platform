@@ -20,6 +20,7 @@ from app.core.security import (
 )
 from app.models.enums import UserRole
 from app.models.user import LoginAttempt, RefreshToken, User
+from app.services.audit_service import audit, role_label_uz
 from app.services.feature_service import get_teacher_default_features
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -133,6 +134,16 @@ async def login(
                 attempted_at=now,
             )
         )
+        if user is not None and user.role in {UserRole.ADMIN, UserRole.SUPER_ADMIN}:
+            await audit(
+                db,
+                user,
+                "auth.admin_login_failed",
+                ("user", user.id),
+                f"{role_label_uz(user.role)} {user.full_name} ({user.email}) tizimga kirishda muvaffaqiyatsiz urinish qildi",
+                changes={"reason": {"old": None, "new": "invalid_password_or_inactive"}},
+                request=request,
+            )
         await db.commit()
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
@@ -141,6 +152,17 @@ async def login(
         and user.initial_password_expires_at is not None
         and now > user.initial_password_expires_at
     ):
+        if user.role in {UserRole.ADMIN, UserRole.SUPER_ADMIN}:
+            await audit(
+                db,
+                user,
+                "auth.admin_login_failed",
+                ("user", user.id),
+                f"{role_label_uz(user.role)} {user.full_name} boshlang'ich parol muddati tugagani sababli kira olmadi",
+                changes={"reason": {"old": None, "new": "initial_password_expired"}},
+                request=request,
+            )
+            await db.commit()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Boshlang'ich parol muddati tugagan. Administratorga murojaat qiling.",
@@ -154,6 +176,7 @@ async def login(
             attempted_at=now,
         )
     )
+    prev_login = user.last_login_at
     user.last_login_at = now
     raw_refresh, token_hash = generate_refresh_token()
     db.add(
@@ -165,6 +188,16 @@ async def login(
             expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         )
     )
+    if user.role in {UserRole.ADMIN, UserRole.SUPER_ADMIN}:
+        await audit(
+            db,
+            user,
+            "auth.admin_login_success",
+            ("user", user.id),
+            f"{role_label_uz(user.role)} {user.full_name} ({user.email}) tizimga muvaffaqiyatli kirdi",
+            changes={"last_login_at": {"old": prev_login, "new": now}},
+            request=request,
+        )
     await db.commit()
 
     return TokenPairResponse(

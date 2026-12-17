@@ -1279,3 +1279,68 @@ export const centerApi = {
     await apiClient.delete(`/assignment-templates/${templateId}`);
   },
 };
+
+export interface AuditLogItem {
+  id: string;
+  created_at: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  summary: string;
+  changes: Record<string, { old?: unknown; new?: unknown } | unknown>;
+  ip_address: string | null;
+  user_agent: string | null;
+  request_id: string | null;
+}
+
+export interface AuditLogListResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  items: AuditLogItem[];
+}
+
+export interface AuditLogFilters {
+  date_from?: string;
+  date_to?: string;
+  actor_id?: string;
+  actor_search?: string;
+  action?: string;
+  target_type?: string;
+  search?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export const auditApi = {
+  list: async (params: AuditLogFilters) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== "")
+    );
+    const { data } = await apiClient.get<AuditLogListResponse>("/audit-logs", {
+      params: cleanParams,
+    });
+    return data;
+  },
+  exportCsv: async (params: Omit<AuditLogFilters, "page" | "page_size">) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== "")
+    );
+    const { data } = await apiClient.get<Blob>("/audit-logs/export", {
+      params: cleanParams,
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};

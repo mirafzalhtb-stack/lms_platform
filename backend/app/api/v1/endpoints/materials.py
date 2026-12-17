@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -29,6 +29,7 @@ from app.core.storage import (
 from app.models.enums import MaterialType, UserRole
 from app.models.lesson import Lesson, LessonMaterial, MediaAsset, VideoReminderQuestion
 from app.models.user import User
+from app.services.audit_service import audit, role_label_uz
 
 router = APIRouter(tags=["Materials & Video Notes"])
 settings = get_settings()
@@ -158,6 +159,7 @@ async def add_youtube_material(
 @router.delete("/materials/{material_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_lesson_material(
     material_id: uuid.UUID,
+    request: Request,
     current_user: User = Depends(require_roles(UserRole.TEACHER, UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -177,6 +179,9 @@ async def delete_lesson_material(
         override_group_id=material.override_group_id,
     )
 
+    mat_title = material.title
+    mat_type = material.material_type.value if material.material_type else None
+    lesson_id = material.lesson_id
     asset = material.media_asset
     await db.delete(material)
     await db.flush()
@@ -186,6 +191,19 @@ async def delete_lesson_material(
         await storage.delete(asset.storage_key)
         await db.delete(asset)
 
+    await audit(
+        db,
+        current_user,
+        "material.delete",
+        ("lesson_material", material_id),
+        f"{role_label_uz(current_user.role)} {current_user.full_name} '{mat_title}' materialini o'chirdi",
+        changes={
+            "title": {"old": mat_title, "new": None},
+            "material_type": {"old": mat_type, "new": None},
+            "lesson_id": {"old": lesson_id, "new": None},
+        },
+        request=request,
+    )
     await db.commit()
 
 
