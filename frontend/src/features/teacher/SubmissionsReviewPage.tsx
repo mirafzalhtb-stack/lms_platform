@@ -20,6 +20,7 @@ import {
   type AssignmentRosterStudent,
 } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
+import { QuizResultsPanel } from "./QuizResultsPanel";
 
 type FilterTab = "all" | "not_submitted" | "submitted" | "graded";
 
@@ -195,6 +196,28 @@ export const SubmissionsReviewPage: React.FC = () => {
   }
 
   const { assignment, counts } = roster;
+
+  if (assignment.assignment_type === "quiz") {
+    return (
+      <div className="max-w-7xl mx-auto space-y-5">
+        <div>
+          <Link
+            to={`/teacher/groups/${assignment.group_id}`}
+            className="text-xs text-slate-500 hover:text-indigo-600 inline-flex items-center gap-1 mb-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> {assignment.group_name} guruhiga qaytish
+          </Link>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Test natijalari &amp; Statistika: {assignment.title}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Server tomonidan baholangan natijalar, savollar tahlili, qayta baholash va XLSX eksport.
+          </p>
+        </div>
+        <QuizResultsPanel assignmentId={assignmentId} />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">

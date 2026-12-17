@@ -15,6 +15,7 @@ import { FinancePage } from "./features/admin/FinancePage";
 import { TeacherDashboardPage } from "./features/teacher/TeacherDashboardPage";
 import { GroupLessonBuilderPage } from "./features/teacher/GroupLessonBuilderPage";
 import { SubmissionsReviewPage } from "./features/teacher/SubmissionsReviewPage";
+import { QuizBankPage } from "./features/teacher/QuizBankPage";
 import { StudentDashboardPage } from "./features/student/StudentDashboardPage";
 import { LessonPlayerPage } from "./features/student/LessonPlayerPage";
 import { AssignmentWorkspacePage } from "./features/student/AssignmentWorkspacePage";
@@ -193,6 +194,16 @@ export const App: React.FC = () => {
                 <RoleGuard allowed={["super_admin", "teacher"]}>
                   <AppShell>
                     <AssignmentTemplatesPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/quiz-bank"
+              element={
+                <RoleGuard allowed={["super_admin", "teacher"]}>
+                  <AppShell>
+                    <QuizBankPage />
                   </AppShell>
                 </RoleGuard>
               }

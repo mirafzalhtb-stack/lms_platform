@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   Code2,
+  Database,
   FileClock,
   GraduationCap,
   LayoutDashboard,
@@ -90,6 +91,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               { to: "/analytics", label: "Ko'rsatkichlar & Qaydnoma", icon: BarChart3 },
               ...(user.role === "super_admin"
                 ? [
+                    { to: "/quiz-bank", label: "Savollar banki", icon: Database },
                     { to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked },
                     { to: "/audit-logs", label: "Audit jurnali", icon: FileClock },
                   ]
@@ -111,6 +113,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               heading: "KONTENT & BAZA",
               items: [
                 { to: "/courses", label: "Kurslar", icon: BookCopy },
+                { to: "/quiz-bank", label: "Savollar banki", icon: Database },
                 { to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked },
               ],
             },
@@ -154,8 +157,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           ? "Bildirishnomalar"
           : location.pathname.startsWith("/analytics")
             ? "Talabalar ko'rsatkichi"
-            : location.pathname.startsWith("/templates")
-              ? "Topshiriqlar bazasi"
+            : location.pathname.startsWith("/quiz-bank")
+              ? "Savollar banki"
+              : location.pathname.startsWith("/templates")
+                ? "Topshiriqlar bazasi"
               : location.pathname.startsWith("/finance")
                 ? "Moliya"
                 : location.pathname.startsWith("/audit-logs")

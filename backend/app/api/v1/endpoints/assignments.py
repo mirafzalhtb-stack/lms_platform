@@ -45,6 +45,7 @@ from app.services.lesson_access_service import (
     get_group_unlocked_lesson_ids,
     is_lesson_unlocked_for_group,
 )
+from app.services.quiz_service import QuizSettingsModel
 
 router = APIRouter(tags=["Assignments & Submissions"])
 
@@ -460,6 +461,19 @@ async def create_assignment(
     elif body.assignment_type == AssignmentType.IELTS:
         await ensure_group_feature_enabled(db, current_user, group_id, "ielts_module_enabled")
 
+    settings_to_save = dict(body.settings_json or {})
+    if body.assignment_type == AssignmentType.QUIZ:
+        try:
+            qcfg = QuizSettingsModel.model_validate(settings_to_save.get("quiz") or {})
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid quiz settings: {exc}") from exc
+        if qcfg.selection_mode == "fixed" and not qcfg.question_ids:
+            raise HTTPException(status_code=400, detail="Fixed quiz requires at least one question_id")
+        if qcfg.selection_mode == "random" and not qcfg.random_count:
+            raise HTTPException(status_code=400, detail="Random quiz requires random_count >= 1")
+        settings_to_save["quiz"] = qcfg.model_dump()
+        settings_to_save["grading_mode"] = "auto"
+
     assignment = Assignment(
         group_id=group_id,
         lesson_id=body.lesson_id,
@@ -469,7 +483,7 @@ async def create_assignment(
         assignment_type=body.assignment_type,
         max_score=body.max_score,
         due_at=body.due_at,
-        settings_json=body.settings_json,
+        settings_json=settings_to_save,
     )
     db.add(assignment)
     await db.flush()
@@ -553,6 +567,12 @@ async def get_assignment_detail(
         for sec in assignment.ielts_sections
     ]
 
+    exposed_settings = dict(assignment.settings_json or {})
+    if is_student and assignment.assignment_type == AssignmentType.QUIZ:
+        quiz_cfg = dict(exposed_settings.get("quiz") or {})
+        quiz_cfg.pop("question_ids", None)
+        exposed_settings["quiz"] = quiz_cfg
+
     return {
         "id": assignment.id,
         "title": assignment.title,
@@ -561,7 +581,7 @@ async def get_assignment_detail(
         "assignment_type": assignment.assignment_type,
         "max_score": assignment.max_score,
         "due_at": assignment.due_at,
-        "settings_json": assignment.settings_json,
+        "settings_json": exposed_settings,
         "python_config": python_payload,
         "ielts_sections": ielts_payload,
     }
@@ -600,7 +620,18 @@ async def update_assignment(
     if body.is_published is not None:
         assignment.is_published = body.is_published
     if body.settings_json is not None:
-        assignment.settings_json = body.settings_json
+        settings_to_save = dict(body.settings_json)
+        if assignment.assignment_type == AssignmentType.QUIZ and "quiz" in settings_to_save:
+            try:
+                qcfg = QuizSettingsModel.model_validate(settings_to_save.get("quiz") or {})
+            except Exception as exc:
+                raise HTTPException(status_code=422, detail=f"Invalid quiz settings: {exc}") from exc
+            if qcfg.selection_mode == "fixed" and not qcfg.question_ids:
+                raise HTTPException(status_code=400, detail="Fixed quiz requires at least one question_id")
+            if qcfg.selection_mode == "random" and not qcfg.random_count:
+                raise HTTPException(status_code=400, detail="Random quiz requires random_count >= 1")
+            settings_to_save["quiz"] = qcfg.model_dump()
+        assignment.settings_json = settings_to_save
 
     if assignment.assignment_type == AssignmentType.PYTHON and body.python_config is not None:
         if assignment.python_config:

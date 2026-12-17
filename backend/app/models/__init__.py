@@ -7,6 +7,7 @@ from app.models.course import Course, CourseModule, GroupLessonCustomization, Gr
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.lesson import Lesson, LessonMaterial, MediaAsset, VideoReminderQuestion
 from app.models.payment import PaymentSettings, PaymentSubmission, StudentPayment
+from app.models.quiz import QuizAttempt, QuizQuestion
 from app.models.reminder import TeacherReminder
 from app.models.schedule import ScheduleEntry
 from app.models.submission import IeltsAnswer, PythonSubmission, Submission, SubmissionComment, SubmissionFile
@@ -55,4 +56,6 @@ __all__ = [
     "PythonSubmission",
     "IeltsAnswer",
     "SubmissionComment",
+    "QuizQuestion",
+    "QuizAttempt",
 ]

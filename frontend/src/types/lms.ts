@@ -101,7 +101,16 @@ export interface VideoReminderQuestion {
   is_resolved: boolean;
 }
 
-export type AssignmentType = "file_upload" | "python" | "ielts";
+export type AssignmentType = "file_upload" | "python" | "ielts" | "quiz";
+
+export type QuizQuestionType =
+  | "single_choice"
+  | "multiple_choice"
+  | "true_false"
+  | "short_answer"
+  | "numeric";
+
+export type QuizDifficulty = "easy" | "medium" | "hard";
 
 export type IeltsQuestionType =
   | "multiple_choice"

@@ -5,6 +5,8 @@ import type {
   EffectiveFeatures,
   IeltsQuestionType,
   Lesson,
+  QuizDifficulty,
+  QuizQuestionType,
   StudyGroup,
   UserRole,
   VideoReminderQuestion,
@@ -1613,6 +1615,338 @@ export const financeApi = {
     const a = document.createElement("a");
     a.href = url;
     a.download = `moliya_hisobot_${new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};
+
+export interface QuizQuestionOption {
+  key: string;
+  label: string;
+}
+
+export interface QuizQuestionItem {
+  id: string;
+  owner_id: string | null;
+  subject: string;
+  topic: string;
+  difficulty: QuizDifficulty;
+  question_type: QuizQuestionType;
+  text: string;
+  options_json: QuizQuestionOption[];
+  correct_answer_json: Record<string, unknown>;
+  points: number;
+  explanation: string | null;
+  is_shared: boolean;
+  created_at: string;
+}
+
+export interface QuizSettingsDTO {
+  selection_mode: "fixed" | "random";
+  question_ids: string[];
+  random_count: number | null;
+  filter_subject: string | null;
+  filter_topic: string | null;
+  filter_difficulty: QuizDifficulty | null;
+  shuffle_questions: boolean;
+  shuffle_options: boolean;
+  time_limit_minutes: number | null;
+  max_attempts: number;
+  pass_score_pct: number;
+  show_correct_answers: "never" | "after_submit" | "after_due_date";
+}
+
+export interface QuizAttemptQuestionDTO {
+  index: number;
+  question_id: string;
+  question_type: QuizQuestionType;
+  text: string;
+  options: QuizQuestionOption[];
+  points: number;
+  student_answer: Record<string, unknown> | null;
+  is_correct?: boolean;
+  is_partial?: boolean;
+  awarded_points?: number;
+  correct_answer?: Record<string, unknown>;
+  explanation?: string | null;
+}
+
+export interface QuizAttemptResponse {
+  attempt_id: string;
+  assignment_id: string;
+  submission_id: string;
+  attempt_number: number;
+  status: "in_progress" | "graded";
+  started_at: string;
+  deadline_at: string | null;
+  remaining_seconds: number | null;
+  grace_period_seconds: number;
+  submitted_at: string | null;
+  auto_submitted: boolean;
+  late_answers_ignored?: boolean;
+  tab_switch_count: number;
+  time_limit_minutes: number | null;
+  pass_score_pct: number;
+  show_correct_answers: "never" | "after_submit" | "after_due_date";
+  answers_revealed: boolean;
+  max_score: number;
+  raw_score?: number;
+  raw_max_score?: number;
+  scaled_score?: number;
+  percentage?: number;
+  passed?: boolean;
+  questions: QuizAttemptQuestionDTO[];
+}
+
+export interface QuizSummaryResponse {
+  assignment_id: string;
+  title: string;
+  instructions: string | null;
+  max_score: number;
+  due_at: string | null;
+  is_past_due: boolean;
+  question_count: number;
+  time_limit_minutes: number | null;
+  max_attempts: number;
+  attempts_used: number;
+  attempts_remaining: number;
+  pass_score_pct: number;
+  show_correct_answers: "never" | "after_submit" | "after_due_date";
+  open_attempt_id: string | null;
+  open_attempt_remaining_seconds: number | null;
+  attempts: Array<{
+    attempt_id: string;
+    attempt_number: number;
+    status: "in_progress" | "graded";
+    started_at: string;
+    submitted_at: string | null;
+    auto_submitted: boolean;
+    raw_score: number;
+    raw_max_score: number;
+    scaled_score: number;
+    percentage: number;
+    passed: boolean;
+    can_view_answers: boolean;
+  }>;
+}
+
+export interface QuizQuestionStat {
+  question_id: string;
+  subject: string;
+  topic: string;
+  difficulty: QuizDifficulty;
+  question_type: QuizQuestionType;
+  text: string;
+  options_json: QuizQuestionOption[];
+  correct_answer_json: Record<string, unknown>;
+  points: number;
+  explanation: string | null;
+  total_answered: number;
+  correct_count: number;
+  partial_count: number;
+  correct_rate_pct: number;
+  most_chosen_wrong_option: string | null;
+  most_chosen_wrong_count: number;
+}
+
+export interface QuizResultsResponse {
+  assignment: {
+    id: string;
+    group_id: string;
+    title: string;
+    max_score: number;
+    due_at: string | null;
+    settings: QuizSettingsDTO;
+  };
+  summary: {
+    total_students: number;
+    attempted_students: number;
+    passed_students: number;
+    average_pct: number;
+    highest_pct: number;
+    lowest_pct: number;
+  };
+  student_results: Array<{
+    student_id: string;
+    full_name: string;
+    email: string;
+    attempts_count: number;
+    status: string;
+    latest_attempt_id: string | null;
+    latest_score: number | null;
+    best_score: number | null;
+    raw_score: number | null;
+    raw_max_score: number | null;
+    percentage: number | null;
+    passed: boolean | null;
+    auto_submitted: boolean;
+    tab_switch_count: number;
+    duration_seconds: number | null;
+    submitted_at: string | null;
+  }>;
+  question_stats: QuizQuestionStat[];
+}
+
+export const quizApi = {
+  listQuestions: async (params?: {
+    subject?: string;
+    topic?: string;
+    difficulty?: string;
+    question_type?: string;
+    search?: string;
+    mine_only?: boolean;
+  }) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== "" && v !== false)
+    );
+    const { data } = await apiClient.get<QuizQuestionItem[]>("/quiz-questions", {
+      params: cleanParams,
+    });
+    return data;
+  },
+  createQuestion: async (payload: {
+    subject: string;
+    topic: string;
+    difficulty: QuizDifficulty;
+    question_type: QuizQuestionType;
+    text: string;
+    options_json: QuizQuestionOption[];
+    correct_answer_json: Record<string, unknown>;
+    points: number;
+    explanation?: string | null;
+    is_shared: boolean;
+  }) => {
+    const { data } = await apiClient.post<QuizQuestionItem>("/quiz-questions", payload);
+    return data;
+  },
+  updateQuestion: async (questionId: string, payload: Record<string, unknown>) => {
+    const { data } = await apiClient.patch<QuizQuestionItem>(
+      `/quiz-questions/${questionId}`,
+      payload
+    );
+    return data;
+  },
+  deleteQuestion: async (questionId: string) => {
+    await apiClient.delete(`/quiz-questions/${questionId}`);
+  },
+  downloadTemplate: async () => {
+    const { data } = await apiClient.get<Blob>("/quiz-questions/template.xlsx", {
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "savollar_shablon.xlsx";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  importXlsx: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const { data } = await apiClient.post<{
+      created: number;
+      errors: Array<{ row: number; error: string }>;
+    }>("/quiz-questions/import-xlsx", form, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return data;
+  },
+  exportXlsx: async (params?: { subject?: string; topic?: string; difficulty?: string }) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== "")
+    );
+    const { data } = await apiClient.get<Blob>("/quiz-questions/export-xlsx", {
+      params: cleanParams,
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `savollar_banki_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  getSummary: async (assignmentId: string) => {
+    const { data } = await apiClient.get<QuizSummaryResponse>(`/quizzes/${assignmentId}/summary`);
+    return data;
+  },
+  startAttempt: async (assignmentId: string) => {
+    const { data } = await apiClient.post<QuizAttemptResponse>(`/quizzes/${assignmentId}/start`);
+    return data;
+  },
+  saveAnswers: async (
+    attemptId: string,
+    payload: { answers: Record<string, unknown>; tab_switch_count?: number }
+  ) => {
+    const { data } = await apiClient.put<{
+      status: "in_progress" | "graded";
+      auto_submitted: boolean;
+      late_answers_ignored?: boolean;
+      saved_at?: string;
+      remaining_seconds?: number | null;
+      attempt?: QuizAttemptResponse;
+    }>(`/quiz-attempts/${attemptId}/answers`, payload);
+    return data;
+  },
+  submitAttempt: async (
+    attemptId: string,
+    payload?: { answers?: Record<string, unknown>; tab_switch_count?: number }
+  ) => {
+    const { data } = await apiClient.post<QuizAttemptResponse>(
+      `/quiz-attempts/${attemptId}/submit`,
+      payload ?? {}
+    );
+    return data;
+  },
+  getAttempt: async (attemptId: string) => {
+    const { data } = await apiClient.get<QuizAttemptResponse>(`/quiz-attempts/${attemptId}`);
+    return data;
+  },
+  getResults: async (assignmentId: string) => {
+    const { data } = await apiClient.get<QuizResultsResponse>(`/quizzes/${assignmentId}/results`);
+    return data;
+  },
+  regrade: async (
+    assignmentId: string,
+    payload: {
+      question_update?: {
+        question_id: string;
+        correct_answer_json?: Record<string, unknown>;
+        points?: number;
+        explanation?: string | null;
+      };
+      reason?: string;
+    }
+  ) => {
+    const { data } = await apiClient.post<{
+      assignment_id: string;
+      regraded_attempts: number;
+      changed_attempts: number;
+      changes: Array<{
+        attempt_id: string;
+        student_id: string;
+        old_score: number;
+        new_score: number;
+        old_pct: number;
+        new_pct: number;
+      }>;
+    }>(`/quizzes/${assignmentId}/regrade`, payload);
+    return data;
+  },
+  exportResultsXlsx: async (assignmentId: string) => {
+    const { data } = await apiClient.get<Blob>(`/quizzes/${assignmentId}/results/export`, {
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `test_natijalari_${new Date().toISOString().slice(0, 10)}.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();

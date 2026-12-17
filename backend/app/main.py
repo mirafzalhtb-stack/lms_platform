@@ -26,6 +26,7 @@ from app.api.v1.endpoints import (
     materials,
     payments,
     presentations,
+    quizzes,
     reminders,
     requests,
     schedule,
@@ -175,6 +176,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         templates.router,
         audit.router,
         finance.router,
+        quizzes.router,
     ):
         application.include_router(router, prefix=active_settings.API_V1_PREFIX)
 

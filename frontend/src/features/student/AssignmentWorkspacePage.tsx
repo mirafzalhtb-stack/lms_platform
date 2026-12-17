@@ -7,6 +7,7 @@ import { useToast } from "../../components/ui/ToastContext";
 import { PythonRunnerWorkspace } from "./submissions/PythonRunnerWorkspace";
 import { IeltsSubmissionForm } from "./submissions/IeltsSubmissionForm";
 import { FileSubmissionForm } from "./submissions/FileSubmissionForm";
+import { QuizPlayerWorkspace } from "./submissions/QuizPlayerWorkspace";
 
 export const AssignmentWorkspacePage: React.FC = () => {
   const { assignmentId = "" } = useParams();
@@ -138,6 +139,9 @@ export const AssignmentWorkspacePage: React.FC = () => {
       {assignment.assignment_type === "python" && <PythonRunnerWorkspace assignment={assignment} />}
       {assignment.assignment_type === "ielts" && <IeltsSubmissionForm assignment={assignment} />}
       {assignment.assignment_type === "file_upload" && <FileSubmissionForm assignment={assignment} />}
+      {assignment.assignment_type === "quiz" && (
+        <QuizPlayerWorkspace assignment={assignment} onSubmitted={() => void load()} />
+      )}
     </div>
   );
 };

@@ -39,6 +39,21 @@ class AssignmentType(str, enum.Enum):
     FILE_UPLOAD = "file_upload"
     PYTHON = "python"
     IELTS = "ielts"
+    QUIZ = "quiz"
+
+
+class QuizQuestionType(str, enum.Enum):
+    SINGLE_CHOICE = "single_choice"
+    MULTIPLE_CHOICE = "multiple_choice"
+    TRUE_FALSE = "true_false"
+    SHORT_ANSWER = "short_answer"
+    NUMERIC = "numeric"
+
+
+class QuizDifficulty(str, enum.Enum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
 
 
 class IeltsQuestionType(str, enum.Enum):

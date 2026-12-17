@@ -2,9 +2,15 @@ import React, { useEffect, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { Plus, Trash2, X } from "lucide-react";
 import { getApiErrorMessage } from "../../../api/client";
-import { lmsApi } from "../../../api/endpoints";
+import { lmsApi, quizApi, type QuizQuestionItem } from "../../../api/endpoints";
 import { useToast } from "../../../components/ui/ToastContext";
-import type { AssignmentType, EffectiveFeatures, IeltsQuestionType, Lesson } from "../../../types/lms";
+import type {
+  AssignmentType,
+  EffectiveFeatures,
+  IeltsQuestionType,
+  Lesson,
+  QuizDifficulty,
+} from "../../../types/lms";
 
 interface AssignmentBuilderModalProps {
   groupId: string;
@@ -78,6 +84,32 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
     },
   ]);
 
+  // Quiz task state
+  const [bankQuestions, setBankQuestions] = useState<QuizQuestionItem[]>([]);
+  const [bankSearch, setBankSearch] = useState("");
+  const [quizSelectionMode, setQuizSelectionMode] = useState<"fixed" | "random">("fixed");
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const [randomCount, setRandomCount] = useState(10);
+  const [filterSubject, setFilterSubject] = useState("");
+  const [filterTopic, setFilterTopic] = useState("");
+  const [filterDifficulty, setFilterDifficulty] = useState<"" | QuizDifficulty>("");
+  const [shuffleQuestions, setShuffleQuestions] = useState(true);
+  const [shuffleOptions, setShuffleOptions] = useState(true);
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState<string>("30");
+  const [quizMaxAttempts, setQuizMaxAttempts] = useState(1);
+  const [passScorePct, setPassScorePct] = useState(60);
+  const [showCorrectAnswers, setShowCorrectAnswers] = useState<
+    "never" | "after_submit" | "after_due_date"
+  >("after_submit");
+
+  useEffect(() => {
+    if (assignmentType !== "quiz") return;
+    void quizApi
+      .listQuestions()
+      .then(setBankQuestions)
+      .catch(() => undefined);
+  }, [assignmentType]);
+
   useEffect(() => {
     if (!editingAssignmentId) return;
     setLoadingExisting(true);
@@ -127,6 +159,24 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                 points: Number(q.points ?? 1),
               };
             })
+          );
+        }
+
+        if (detail.assignment_type === "quiz" && detail.settings_json?.quiz) {
+          const q = detail.settings_json.quiz as Record<string, unknown>;
+          setQuizSelectionMode(q.selection_mode === "random" ? "random" : "fixed");
+          setSelectedQuestionIds(Array.isArray(q.question_ids) ? (q.question_ids as string[]) : []);
+          setRandomCount(Number(q.random_count ?? 10));
+          setFilterSubject(String(q.filter_subject ?? ""));
+          setFilterTopic(String(q.filter_topic ?? ""));
+          setFilterDifficulty((q.filter_difficulty as "" | QuizDifficulty) ?? "");
+          setShuffleQuestions(Boolean(q.shuffle_questions));
+          setShuffleOptions(Boolean(q.shuffle_options));
+          setTimeLimitMinutes(q.time_limit_minutes ? String(q.time_limit_minutes) : "");
+          setQuizMaxAttempts(Number(q.max_attempts ?? 1));
+          setPassScorePct(Number(q.pass_score_pct ?? 60));
+          setShowCorrectAnswers(
+            (q.show_correct_answers as "never" | "after_submit" | "after_due_date") ?? "after_submit"
           );
         }
       })
@@ -199,6 +249,28 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
           }),
         },
       ];
+    } else if (assignmentType === "quiz") {
+      if (quizSelectionMode === "fixed" && selectedQuestionIds.length === 0) {
+        notify("Kamida 1 ta savol tanlang yoki 'Random' rejimini ishlating.", "error");
+        return;
+      }
+      payload.settings_json = {
+        grading_mode: "auto",
+        quiz: {
+          selection_mode: quizSelectionMode,
+          question_ids: quizSelectionMode === "fixed" ? selectedQuestionIds : [],
+          random_count: quizSelectionMode === "random" ? Math.max(1, randomCount) : null,
+          filter_subject: filterSubject.trim() || null,
+          filter_topic: filterTopic.trim() || null,
+          filter_difficulty: filterDifficulty || null,
+          shuffle_questions: shuffleQuestions,
+          shuffle_options: shuffleOptions,
+          time_limit_minutes: timeLimitMinutes.trim() ? Number(timeLimitMinutes) : null,
+          max_attempts: Math.max(1, quizMaxAttempts),
+          pass_score_pct: Math.min(100, Math.max(0, passScorePct)),
+          show_correct_answers: showCorrectAnswers,
+        },
+      };
     }
 
     try {
@@ -244,6 +316,17 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                   }`}
                 >
                   File Upload Task
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssignmentType("quiz")}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-medium border cursor-pointer ${
+                    assignmentType === "quiz"
+                      ? "bg-purple-600 text-white border-purple-600"
+                      : "bg-white text-slate-700 border-slate-300"
+                  }`}
+                >
+                  Test / Quiz (Server-Graded)
                 </button>
                 {features.python_compiler_enabled && (
                   <button
@@ -593,6 +676,211 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     )}
                   </div>
                 ))}
+              </div>
+            )}
+
+            {assignmentType === "quiz" && (
+              <div className="space-y-4 p-4 rounded-xl bg-purple-50/50 border border-purple-200">
+                <div className="text-xs font-semibold text-purple-900">
+                  Test (Quiz) sozlamalari — server tomonidan baholanadi
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <label className="block text-slate-600 mb-1">Vaqt (daqiqa, bo'sh=cheksiz)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={480}
+                      value={timeLimitMinutes}
+                      onChange={(e) => setTimeLimitMinutes(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">Maks. urinishlar</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={quizMaxAttempts}
+                      onChange={(e) => setQuizMaxAttempts(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">O'tish bali (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={passScorePct}
+                      onChange={(e) => setPassScorePct(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">Javoblarni ko'rsatish</label>
+                    <select
+                      value={showCorrectAnswers}
+                      onChange={(e) =>
+                        setShowCorrectAnswers(
+                          e.target.value as "never" | "after_submit" | "after_due_date"
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="after_submit">Topshirgandan so'ng</option>
+                      <option value="after_due_date">Muddat (due date) tugagach</option>
+                      <option value="never">Hech qachon</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={shuffleQuestions}
+                      onChange={(e) => setShuffleQuestions(e.target.checked)}
+                    />
+                    Savollarni aralashtirish
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={shuffleOptions}
+                      onChange={(e) => setShuffleOptions(e.target.checked)}
+                    />
+                    Variantlarni aralashtirish
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setQuizSelectionMode("fixed")}
+                    className={`px-3 py-1.5 rounded-lg border font-medium cursor-pointer ${
+                      quizSelectionMode === "fixed"
+                        ? "bg-purple-600 text-white border-purple-600"
+                        : "bg-white text-slate-700 border-slate-300"
+                    }`}
+                  >
+                    Aniq savollar ro'yxati ({selectedQuestionIds.length} tanlangan)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuizSelectionMode("random")}
+                    className={`px-3 py-1.5 rounded-lg border font-medium cursor-pointer ${
+                      quizSelectionMode === "random"
+                        ? "bg-purple-600 text-white border-purple-600"
+                        : "bg-white text-slate-700 border-slate-300"
+                    }`}
+                  >
+                    Bankdan tasodifiy N ta
+                  </button>
+                </div>
+
+                {quizSelectionMode === "fixed" ? (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      placeholder="Savollar bankidan qidirish..."
+                      value={bankSearch}
+                      onChange={(e) => setBankSearch(e.target.value)}
+                      className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                    <div className="max-h-52 overflow-y-auto bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
+                      {bankQuestions.length === 0 ? (
+                        <div className="p-4 text-xs text-slate-400 text-center">
+                          Savollar banki bo'sh. Avval &quot;Savollar banki&quot; bo'limida savol qo'shing.
+                        </div>
+                      ) : (
+                        bankQuestions
+                          .filter(
+                            (q) =>
+                              !bankSearch.trim() ||
+                              q.text.toLowerCase().includes(bankSearch.toLowerCase()) ||
+                              q.subject.toLowerCase().includes(bankSearch.toLowerCase()) ||
+                              q.topic.toLowerCase().includes(bankSearch.toLowerCase())
+                          )
+                          .map((q) => {
+                            const checked = selectedQuestionIds.includes(q.id);
+                            return (
+                              <label
+                                key={q.id}
+                                className="flex items-start gap-2.5 p-2.5 hover:bg-slate-50 text-xs cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedQuestionIds((prev) =>
+                                      checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]
+                                    )
+                                  }
+                                  className="mt-0.5"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-slate-800 font-medium line-clamp-2">{q.text}</div>
+                                  <div className="text-[10px] text-slate-400">
+                                    {q.subject}
+                                    {q.topic ? ` • ${q.topic}` : ""} • {q.difficulty} • {q.question_type} •{" "}
+                                    {q.points} ball
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <label className="block text-slate-600 mb-1">Savollar soni (N)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={randomCount}
+                        onChange={(e) => setRandomCount(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-600 mb-1">Fan (ixtiyoriy)</label>
+                      <input
+                        value={filterSubject}
+                        onChange={(e) => setFilterSubject(e.target.value)}
+                        placeholder="Python"
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-600 mb-1">Mavzu (ixtiyoriy)</label>
+                      <input
+                        value={filterTopic}
+                        onChange={(e) => setFilterTopic(e.target.value)}
+                        placeholder="Loops"
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-600 mb-1">Qiyinlik</label>
+                      <select
+                        value={filterDifficulty}
+                        onChange={(e) => setFilterDifficulty(e.target.value as "" | QuizDifficulty)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="">Barchasi</option>
+                        <option value="easy">Oson</option>
+                        <option value="medium">O'rtacha</option>
+                        <option value="hard">Qiyin</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
