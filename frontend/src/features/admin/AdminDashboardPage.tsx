@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   BookOpen,
   Code2,
@@ -22,9 +23,9 @@ import {
 } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatMoney } from "../../core/format";
 import type { EffectiveFeatures, UserRole } from "../../types/lms";
 import { CoursesManagerPanel } from "./CoursesManagerPanel";
-import { formatUzs } from "./FinancePage";
 import { PaymentsPanel } from "./PaymentsPanel";
 
 function nextTriState(val: boolean | null): boolean | null {
@@ -33,14 +34,15 @@ function nextTriState(val: boolean | null): boolean | null {
   return null;
 }
 
-function triStateLabel(val: boolean | null): string {
-  if (val === null) return "Inherit";
-  return val ? "Force ON" : "Force OFF";
-}
-
 export const AdminDashboardPage: React.FC = () => {
+  const { t } = useTranslation("admin");
   const { user } = useAuth();
   const { notify } = useToast();
+
+  const triStateLabel = (val: boolean | null): string => {
+    if (val === null) return t("dashboard.triState.inherit");
+    return val ? t("dashboard.triState.forceOn") : t("dashboard.triState.forceOff");
+  };
   const isSuperAdmin = user?.role === "super_admin";
   const [tab, setTab] = useState<"users" | "courses" | "groups" | "payments">("users");
   const [users, setUsers] = useState<AdminUserItem[]>([]);
@@ -127,21 +129,21 @@ export const AdminDashboardPage: React.FC = () => {
           passwordType: "random",
           randomPassword: created.random_password,
         });
-        notify("Foydalanuvchi yaratildi. Tasodifiy parolni saqlab oling!", "success");
+        notify(t("dashboard.toasts.userCreatedRandom"), "success");
       } else if (created.password_type === "initial") {
         setPasswordNotice({
           email: created.email,
           passwordType: "initial",
           randomPassword: null,
         });
-        notify("Foydalanuvchi boshlang'ich parol bilan yaratildi.", "success");
+        notify(t("dashboard.toasts.userCreatedInitial"), "success");
       } else {
         setPasswordNotice(null);
-        notify("User account created.", "success");
+        notify(t("dashboard.toasts.userCreated"), "success");
       }
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Failed to create user."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.createUserError")), "error");
     }
   };
 
@@ -154,28 +156,28 @@ export const AdminDashboardPage: React.FC = () => {
           passwordType: "random",
           randomPassword: res.random_password,
         });
-        notify(`${u.full_name} paroli tiklandi (tasodifiy parol ko'rsatildi).`, "success");
+        notify(t("dashboard.toasts.passwordResetRandom", { name: u.full_name }), "success");
       } else {
         setPasswordNotice({
           email: res.email,
           passwordType: "initial",
           randomPassword: null,
         });
-        notify(`${u.full_name} paroli boshlang'ich parolga tiklandi (14 kun amal qiladi).`, "success");
+        notify(t("dashboard.toasts.passwordResetInitial", { name: u.full_name }), "success");
       }
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Parolni tiklashda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.passwordResetError")), "error");
     }
   };
 
   const handleResetMfa = async (u: AdminUserItem) => {
     try {
       await adminApi.resetUserMfa(u.id);
-      notify(`${u.full_name} uchun MFA tiklandi va barcha sessiyalar yakunlandi.`, "success");
+      notify(t("dashboard.toasts.mfaResetSuccess", { name: u.full_name }), "success");
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "MFA tiklashda xatolik yuz berdi."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.mfaResetError")), "error");
     }
   };
 
@@ -185,9 +187,14 @@ export const AdminDashboardPage: React.FC = () => {
       setUsers((prev) =>
         prev.map((item) => (item.id === u.id ? { ...item, is_active: !u.is_active } : item))
       );
-      notify(`${u.full_name} is now ${!u.is_active ? "active" : "disabled"}.`, "success");
+      notify(
+        !u.is_active
+          ? t("dashboard.toasts.userActivated", { name: u.full_name })
+          : t("dashboard.toasts.userDisabled", { name: u.full_name }),
+        "success"
+      );
     } catch (err) {
-      notify(getApiErrorMessage(err, "Failed to update user."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.updateUserError")), "error");
     }
   };
 
@@ -227,10 +234,10 @@ export const AdminDashboardPage: React.FC = () => {
       setGroupSubject("");
       setGroupMonthlyFee("");
       setGroupCourseModuleId("");
-      notify("Study group created.", "success");
+      notify(t("dashboard.toasts.groupCreated"), "success");
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Failed to create group."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.createGroupError")), "error");
     }
   };
 
@@ -238,15 +245,15 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const parsed = editingGroupFeeVal.trim() === "" ? null : Number(editingGroupFeeVal);
       if (parsed !== null && (Number.isNaN(parsed) || parsed < 0)) {
-        notify("Oylik narx manfiy bo'lishi mumkin emas.", "error");
+        notify(t("dashboard.toasts.negativeFeeError"), "error");
         return;
       }
       await adminApi.updateGroupFee(groupId, parsed);
       setEditingGroupFeeId(null);
-      notify("Guruh oylik narxi saqlandi.", "success");
+      notify(t("dashboard.toasts.groupFeeSaved"), "success");
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Oylik narxni saqlashda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.groupFeeError")), "error");
     }
   };
 
@@ -263,11 +270,11 @@ export const AdminDashboardPage: React.FC = () => {
       const customFee = enCustomFee.trim() === "" ? null : Number(enCustomFee);
       const discount = Number(enDiscount || 0);
       if (customFee !== null && (Number.isNaN(customFee) || customFee < 0)) {
-        notify("Maxsus narx noto'g'ri.", "error");
+        notify(t("dashboard.toasts.invalidCustomFee"), "error");
         return;
       }
       if (Number.isNaN(discount) || discount < 0 || discount > 100) {
-        notify("Chegirma 0 dan 100 gacha bo'lishi kerak.", "error");
+        notify(t("dashboard.toasts.invalidDiscount"), "error");
         return;
       }
       await adminApi.updateEnrollmentBilling(enrollmentId, {
@@ -277,10 +284,10 @@ export const AdminDashboardPage: React.FC = () => {
         billing_end_month: enEndMonth.trim() || null,
       });
       setEditingEnrollmentId(null);
-      notify("Talaba to'lov shartlari yangilandi.", "success");
+      notify(t("dashboard.toasts.enrollmentBillingUpdated"), "success");
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "To'lov shartlarini saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.enrollmentBillingError")), "error");
     }
   };
 
@@ -292,10 +299,10 @@ export const AdminDashboardPage: React.FC = () => {
     if (!selectedGroupId || !selectedTeacherId) return;
     try {
       await adminApi.assignTeacher(selectedGroupId, selectedTeacherId);
-      notify("Teacher assigned to group.", "success");
+      notify(t("dashboard.toasts.teacherAssigned"), "success");
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Failed to assign teacher."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.assignTeacherError")), "error");
     }
   };
 
@@ -303,10 +310,10 @@ export const AdminDashboardPage: React.FC = () => {
     if (!selectedGroupId || !selectedStudentId) return;
     try {
       await adminApi.enrollStudent(selectedGroupId, selectedStudentId);
-      notify("Student enrolled into group.", "success");
+      notify(t("dashboard.toasts.studentEnrolled"), "success");
       await loadAll();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Failed to enroll student."), "error");
+      notify(getApiErrorMessage(err, t("dashboard.toasts.enrollStudentError")), "error");
     }
   };
 
@@ -316,12 +323,10 @@ export const AdminDashboardPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <ShieldCheck className="w-6 h-6 text-indigo-600" />
-            {isSuperAdmin ? "Super Admin Console" : "Admin Console (Operations)"}
+            {isSuperAdmin ? t("dashboard.titleSuperAdmin") : t("dashboard.titleAdmin")}
           </h1>
           <p className="text-sm text-slate-500">
-            {isSuperAdmin
-              ? "Manage Admins, Teachers, Students, Courses, Groups, Feature Toggles, and Payments."
-              : "Manage Teachers, Students, Study Groups, Enrollments, Schedule, and Payment Receipts."}
+            {isSuperAdmin ? t("dashboard.subtitleSuperAdmin") : t("dashboard.subtitleAdmin")}
           </p>
         </div>
 
@@ -332,7 +337,7 @@ export const AdminDashboardPage: React.FC = () => {
               tab === "users" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Users
+            {t("dashboard.tabs.users")}
           </button>
           {isSuperAdmin && (
             <button
@@ -341,7 +346,7 @@ export const AdminDashboardPage: React.FC = () => {
                 tab === "courses" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              Courses & Levels
+              {t("dashboard.tabs.courses")}
             </button>
           )}
           <button
@@ -350,7 +355,7 @@ export const AdminDashboardPage: React.FC = () => {
               tab === "groups" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Groups
+            {t("dashboard.tabs.groups")}
           </button>
           <button
             onClick={() => setTab("payments")}
@@ -358,7 +363,7 @@ export const AdminDashboardPage: React.FC = () => {
               tab === "payments" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Payments
+            {t("dashboard.tabs.payments")}
           </button>
         </div>
       </div>
@@ -374,11 +379,11 @@ export const AdminDashboardPage: React.FC = () => {
             className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit"
           >
             <h2 className="font-semibold text-slate-900 flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-indigo-600" /> Create Account
+              <UserPlus className="w-4 h-4 text-indigo-600" /> {t("dashboard.createUser.heading")}
             </h2>
             <input
               required
-              placeholder="Full name"
+              placeholder={t("dashboard.createUser.fullNamePlaceholder")}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -386,14 +391,14 @@ export const AdminDashboardPage: React.FC = () => {
             <input
               type="email"
               required
-              placeholder="Email address"
+              placeholder={t("dashboard.createUser.emailPlaceholder")}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
             <input
               type="text"
-              placeholder="Telefon (+998 90 123-45-67)"
+              placeholder={t("dashboard.createUser.phonePlaceholder")}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -401,7 +406,7 @@ export const AdminDashboardPage: React.FC = () => {
             <input
               type="password"
               minLength={8}
-              placeholder="Parol (bo'sh qolsa boshlang'ich parol)"
+              placeholder={t("dashboard.createUser.passwordPlaceholder")}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -411,40 +416,40 @@ export const AdminDashboardPage: React.FC = () => {
               onChange={(e) => setRole(e.target.value as UserRole)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             >
-              <option value="teacher">Teacher (Ustoz)</option>
-              <option value="student">Student (Talaba)</option>
-              {isSuperAdmin && <option value="admin">Admin (Menejer)</option>}
-              {isSuperAdmin && <option value="super_admin">Super Admin</option>}
+              <option value="teacher">{t("dashboard.createUser.roles.teacher")}</option>
+              <option value="student">{t("dashboard.createUser.roles.student")}</option>
+              {isSuperAdmin && <option value="admin">{t("dashboard.createUser.roles.admin")}</option>}
+              {isSuperAdmin && (
+                <option value="super_admin">{t("dashboard.createUser.roles.super_admin")}</option>
+              )}
             </select>
             <button
               type="submit"
               className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium cursor-pointer"
             >
-              Create User
+              {t("dashboard.createUser.submit")}
             </button>
             {passwordNotice && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
                 <div className="flex items-center justify-between font-semibold">
-                  <span>Parol holati ({passwordNotice.email})</span>
+                  <span>{t("dashboard.createUser.passwordNoticeTitle", { email: passwordNotice.email })}</span>
                   <button
                     type="button"
                     onClick={() => setPasswordNotice(null)}
                     className="text-amber-700 hover:underline cursor-pointer"
                   >
-                    Yopish
+                    {t("dashboard.createUser.close")}
                   </button>
                 </div>
                 {passwordNotice.randomPassword ? (
                   <div>
-                    Tasodifiy bir martalik parol:{" "}
+                    {t("dashboard.createUser.randomPasswordLabel")}{" "}
                     <code className="px-1.5 py-0.5 bg-white border border-amber-300 rounded font-bold select-all">
                       {passwordNotice.randomPassword}
                     </code>
                   </div>
                 ) : (
-                  <div>
-                    Boshlang&apos;ich parol (Familiya+Ism bosh harflari + telefon oxirgi 9 raqami) o&apos;rnatildi.
-                  </div>
+                  <div>{t("dashboard.createUser.initialPasswordNote")}</div>
                 )}
               </div>
             )}
@@ -454,7 +459,7 @@ export const AdminDashboardPage: React.FC = () => {
             {isSuperAdmin && (
               <>
                 <div className="px-5 py-3 border-b border-slate-200 bg-indigo-50/60 font-semibold text-sm text-indigo-900">
-                  Operational Admins ({admins.length})
+                  {t("dashboard.usersList.operationalAdmins", { count: admins.length })}
                 </div>
                 <div className="divide-y divide-slate-100">
                   {admins.map((a) => (
@@ -469,7 +474,7 @@ export const AdminDashboardPage: React.FC = () => {
                           onClick={() => void handleResetPassword(a)}
                           className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium cursor-pointer"
                         >
-                          <KeyRound className="w-3 h-3" /> Parolni tiklash
+                          <KeyRound className="w-3 h-3" /> {t("dashboard.usersList.resetPassword")}
                         </button>
                         {isSuperAdmin && a.mfa_enabled && a.id !== user?.id && (
                           <button
@@ -477,7 +482,7 @@ export const AdminDashboardPage: React.FC = () => {
                             onClick={() => void handleResetMfa(a)}
                             className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 font-medium cursor-pointer"
                           >
-                            MFA tiklash
+                            {t("dashboard.usersList.resetMfa")}
                           </button>
                         )}
                         <button
@@ -487,14 +492,14 @@ export const AdminDashboardPage: React.FC = () => {
                             a.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
                           }`}
                         >
-                          {a.is_active ? "Active" : "Disabled"}
+                          {a.is_active ? t("dashboard.usersList.active") : t("dashboard.usersList.disabled")}
                         </button>
                       </div>
                     </div>
                   ))}
                   {admins.length === 0 && (
                     <div className="px-4 py-3 text-xs text-slate-400">
-                      Hali alohida Admin qo&apos;shilmagan. Chap tomondan Role → Admin tanlab yarating.
+                      {t("dashboard.usersList.noAdmins")}
                     </div>
                   )}
                 </div>
@@ -502,22 +507,24 @@ export const AdminDashboardPage: React.FC = () => {
             )}
 
             <div className="px-5 py-3.5 border-t border-b border-slate-200 font-semibold text-sm text-slate-800">
-              Teachers {isSuperAdmin ? "& Dynamic Feature Permissions" : ""} ({teachers.length})
+              {isSuperAdmin
+                ? t("dashboard.usersList.teachersHeadingSuperAdmin", { count: teachers.length })
+                : t("dashboard.usersList.teachersHeading", { count: teachers.length })}
             </div>
             <div className="divide-y divide-slate-100">
-              {teachers.map((t) => (
-                <div key={t.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              {teachers.map((teacher) => (
+                <div key={teacher.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-2.5">
                     <div>
                       <div className="font-medium text-sm text-slate-900">
-                        {t.full_name}{" "}
-                        {!t.is_active && (
+                        {teacher.full_name}{" "}
+                        {!teacher.is_active && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
-                            Disabled
+                            {t("dashboard.usersList.disabled")}
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-500">{t.email}</div>
+                      <div className="text-xs text-slate-500">{teacher.email}</div>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -525,63 +532,76 @@ export const AdminDashboardPage: React.FC = () => {
                       <>
                         <button
                           type="button"
-                          onClick={() => void handleToggleFeature(t, "python_compiler_enabled")}
+                          onClick={() => void handleToggleFeature(teacher, "python_compiler_enabled")}
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition ${
-                            t.features?.python_compiler_enabled
+                            teacher.features?.python_compiler_enabled
                               ? "bg-emerald-50 border-emerald-300 text-emerald-700"
                               : "bg-slate-50 border-slate-200 text-slate-500"
                           }`}
                         >
                           <Code2 className="w-3.5 h-3.5" />
-                          Python: {t.features?.python_compiler_enabled ? "ON" : "OFF"}
+                          {t("dashboard.features.python")}:{" "}
+                          {teacher.features?.python_compiler_enabled
+                            ? t("dashboard.features.on")
+                            : t("dashboard.features.off")}
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleToggleFeature(t, "ielts_module_enabled")}
+                          onClick={() => void handleToggleFeature(teacher, "ielts_module_enabled")}
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition ${
-                            t.features?.ielts_module_enabled
+                            teacher.features?.ielts_module_enabled
                               ? "bg-blue-50 border-blue-300 text-blue-700"
                               : "bg-slate-50 border-slate-200 text-slate-500"
                           }`}
                         >
                           <BookOpen className="w-3.5 h-3.5" />
-                          IELTS: {t.features?.ielts_module_enabled ? "ON" : "OFF"}
+                          {t("dashboard.features.ielts")}:{" "}
+                          {teacher.features?.ielts_module_enabled
+                            ? t("dashboard.features.on")
+                            : t("dashboard.features.off")}
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleToggleFeature(t, "server_video_upload_enabled")}
+                          onClick={() => void handleToggleFeature(teacher, "server_video_upload_enabled")}
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition ${
-                            t.features?.server_video_upload_enabled
+                            teacher.features?.server_video_upload_enabled
                               ? "bg-purple-50 border-purple-300 text-purple-700"
                               : "bg-slate-50 border-slate-200 text-slate-500"
                           }`}
                         >
                           <Film className="w-3.5 h-3.5" />
-                          Video: {t.features?.server_video_upload_enabled ? "ON" : "OFF"}
+                          {t("dashboard.features.video")}:{" "}
+                          {teacher.features?.server_video_upload_enabled
+                            ? t("dashboard.features.on")
+                            : t("dashboard.features.off")}
                         </button>
                       </>
                     )}
                     <button
                       type="button"
-                      onClick={() => void handleResetPassword(t)}
+                      onClick={() => void handleResetPassword(teacher)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-medium cursor-pointer"
                     >
-                      <KeyRound className="w-3.5 h-3.5" /> Parolni tiklash
+                      <KeyRound className="w-3.5 h-3.5" /> {t("dashboard.usersList.resetPassword")}
                     </button>
-                    {isSuperAdmin && t.mfa_enabled && (
+                    {isSuperAdmin && teacher.mfa_enabled && (
                       <button
                         type="button"
-                        onClick={() => void handleResetMfa(t)}
+                        onClick={() => void handleResetMfa(teacher)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 text-xs font-medium cursor-pointer"
                       >
-                        MFA tiklash
+                        {t("dashboard.usersList.resetMfa")}
                       </button>
                     )}
                     <button
                       type="button"
-                      onClick={() => void handleToggleUserActive(t)}
+                      onClick={() => void handleToggleUserActive(teacher)}
                       className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 cursor-pointer"
-                      title={t.is_active ? "Disable account" : "Enable account"}
+                      title={
+                        teacher.is_active
+                          ? t("dashboard.usersList.disableAccount")
+                          : t("dashboard.usersList.enableAccount")
+                      }
                     >
                       <Power className="w-3.5 h-3.5" />
                     </button>
@@ -589,12 +609,14 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
               ))}
               {teachers.length === 0 && (
-                <div className="p-6 text-sm text-slate-400 text-center">No teachers created yet.</div>
+                <div className="p-6 text-sm text-slate-400 text-center">
+                  {t("dashboard.usersList.noTeachers")}
+                </div>
               )}
             </div>
 
             <div className="px-5 py-3 border-t border-b border-slate-200 bg-slate-50 font-semibold text-sm text-slate-800">
-              Students ({students.length})
+              {t("dashboard.usersList.studentsHeading", { count: students.length })}
             </div>
             <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
               {students.map((s) => (
@@ -609,7 +631,7 @@ export const AdminDashboardPage: React.FC = () => {
                       onClick={() => void handleResetPassword(s)}
                       className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium cursor-pointer"
                     >
-                      <KeyRound className="w-3 h-3" /> Parolni tiklash
+                      <KeyRound className="w-3 h-3" /> {t("dashboard.usersList.resetPassword")}
                     </button>
                     {isSuperAdmin && s.mfa_enabled && (
                       <button
@@ -617,7 +639,7 @@ export const AdminDashboardPage: React.FC = () => {
                         onClick={() => void handleResetMfa(s)}
                         className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 font-medium cursor-pointer"
                       >
-                        MFA tiklash
+                        {t("dashboard.usersList.resetMfa")}
                       </button>
                     )}
                     <button
@@ -627,7 +649,7 @@ export const AdminDashboardPage: React.FC = () => {
                         s.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
                       }`}
                     >
-                      {s.is_active ? "Active" : "Disabled"}
+                      {s.is_active ? t("dashboard.usersList.active") : t("dashboard.usersList.disabled")}
                     </button>
                   </div>
                 </div>
@@ -643,24 +665,24 @@ export const AdminDashboardPage: React.FC = () => {
               className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
             >
               <h2 className="font-semibold text-slate-900 flex items-center gap-2">
-                <FolderPlus className="w-4 h-4 text-indigo-600" /> Create Study Group
+                <FolderPlus className="w-4 h-4 text-indigo-600" /> {t("dashboard.groups.createHeading")}
               </h2>
               <input
                 required
-                placeholder="Group name (e.g. Python Bootcamp A1)"
+                placeholder={t("dashboard.groups.namePlaceholder")}
                 value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
               <input
                 required
-                placeholder="Unique code (e.g. PY-2026-A1)"
+                placeholder={t("dashboard.groups.codePlaceholder")}
                 value={groupCode}
                 onChange={(e) => setGroupCode(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
               <input
-                placeholder="Subject (e.g. Computer Science / IELTS)"
+                placeholder={t("dashboard.groups.subjectPlaceholder")}
                 value={groupSubject}
                 onChange={(e) => setGroupSubject(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -669,7 +691,7 @@ export const AdminDashboardPage: React.FC = () => {
                 type="number"
                 min={0}
                 step={50000}
-                placeholder="Oylik narx (so'm, ixtiyoriy, masalan: 800000)"
+                placeholder={t("dashboard.groups.monthlyFeePlaceholder")}
                 value={groupMonthlyFee}
                 onChange={(e) => setGroupMonthlyFee(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -679,7 +701,7 @@ export const AdminDashboardPage: React.FC = () => {
                 onChange={(e) => setGroupCourseModuleId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               >
-                <option value="">Attach Course Level (optional)...</option>
+                <option value="">{t("dashboard.groups.attachCourseLevel")}</option>
                 {allModuleOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.label}
@@ -690,20 +712,20 @@ export const AdminDashboardPage: React.FC = () => {
                 type="submit"
                 className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium cursor-pointer"
               >
-                Create Group
+                {t("dashboard.groups.createSubmit")}
               </button>
             </form>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
               <h2 className="font-semibold text-slate-900 flex items-center gap-2">
-                <Users className="w-4 h-4 text-indigo-600" /> Assign Teacher / Enroll Student
+                <Users className="w-4 h-4 text-indigo-600" /> {t("dashboard.groups.assignHeading")}
               </h2>
               <select
                 value={selectedGroupId}
                 onChange={(e) => setSelectedGroupId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               >
-                <option value="">Select study group...</option>
+                <option value="">{t("dashboard.groups.selectGroup")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} ({g.code})
@@ -717,10 +739,10 @@ export const AdminDashboardPage: React.FC = () => {
                   onChange={(e) => setSelectedTeacherId(e.target.value)}
                   className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 >
-                  <option value="">Select teacher...</option>
-                  {teachers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.full_name}
+                  <option value="">{t("dashboard.groups.selectTeacher")}</option>
+                  {teachers.map((teacher) => (
+                    <option key={teacher.id} value={teacher.id}>
+                      {teacher.full_name}
                     </option>
                   ))}
                 </select>
@@ -729,7 +751,7 @@ export const AdminDashboardPage: React.FC = () => {
                   onClick={() => void handleAssignTeacher()}
                   className="px-3 py-2 bg-slate-900 text-white text-xs rounded-lg font-medium cursor-pointer"
                 >
-                  Assign
+                  {t("dashboard.groups.assignBtn")}
                 </button>
               </div>
 
@@ -739,7 +761,7 @@ export const AdminDashboardPage: React.FC = () => {
                   onChange={(e) => setSelectedStudentId(e.target.value)}
                   className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 >
-                  <option value="">Select student...</option>
+                  <option value="">{t("dashboard.groups.selectStudent")}</option>
                   {students.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.full_name}
@@ -751,7 +773,7 @@ export const AdminDashboardPage: React.FC = () => {
                   onClick={() => void handleEnrollStudent()}
                   className="px-3 py-2 bg-emerald-600 text-white text-xs rounded-lg font-medium cursor-pointer"
                 >
-                  Enroll
+                  {t("dashboard.groups.enrollBtn")}
                 </button>
               </div>
             </div>
@@ -760,7 +782,7 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="lg:col-span-2 space-y-4">
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-800">
-                All Study Groups & Per-Group Feature Overrides ({groups.length})
+                {t("dashboard.groups.allGroupsHeading", { count: groups.length })}
               </div>
               <div className="divide-y divide-slate-100">
                 {groups.map((g) => (
@@ -771,8 +793,11 @@ export const AdminDashboardPage: React.FC = () => {
                           {g.name} <span className="text-xs font-mono text-slate-400">({g.code})</span>
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          {g.subject || "General"} • {g.teacher_ids.length} teacher(s) • {g.student_count}{" "}
-                          student(s)
+                          {t("dashboard.groups.groupStats", {
+                            subject: g.subject || t("dashboard.groups.generalSubject"),
+                            teachers: g.teacher_ids.length,
+                            students: g.student_count,
+                          })}
                         </div>
                       </div>
                       <button
@@ -780,24 +805,26 @@ export const AdminDashboardPage: React.FC = () => {
                         onClick={() => void inspectGroup(g.id)}
                         className="px-3 py-1.5 text-xs rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium cursor-pointer"
                       >
-                        Manage Members
+                        {t("dashboard.groups.manageMembers")}
                       </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3">
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-medium text-slate-500">Course Level:</span>
+                        <span className="text-[11px] font-medium text-slate-500">
+                          {t("dashboard.groups.courseLevelLabel")}
+                        </span>
                         <select
                           value={g.course_module_id ?? ""}
                           onChange={async (e) => {
                             const modId = e.target.value || null;
                             await adminApi.updateGroupModule(g.id, modId);
-                            notify("Guruhning kurs leveli yangilandi.", "success");
+                            notify(t("dashboard.toasts.groupModuleUpdated"), "success");
                             await loadAll();
                           }}
                           className="px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
                         >
-                          <option value="">None (custom lessons only)</option>
+                          <option value="">{t("dashboard.groups.noneCustomOnly")}</option>
                           {allModuleOptions.map((opt) => (
                             <option key={opt.id} value={opt.id}>
                               {opt.label}
@@ -807,7 +834,9 @@ export const AdminDashboardPage: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-medium text-slate-500">Oylik narx:</span>
+                        <span className="text-[11px] font-medium text-slate-500">
+                          {t("dashboard.groups.monthlyFeeLabel")}
+                        </span>
                         {editingGroupFeeId === g.id ? (
                           <>
                             <input
@@ -816,7 +845,7 @@ export const AdminDashboardPage: React.FC = () => {
                               step={50000}
                               value={editingGroupFeeVal}
                               onChange={(e) => setEditingGroupFeeVal(e.target.value)}
-                              placeholder="so'm"
+                              placeholder={t("dashboard.groups.currencyPlaceholder")}
                               className="w-28 px-2 py-1 text-xs border border-slate-300 rounded-md"
                             />
                             <button
@@ -824,14 +853,14 @@ export const AdminDashboardPage: React.FC = () => {
                               onClick={() => void handleSaveGroupFee(g.id)}
                               className="px-2 py-1 text-[11px] rounded bg-emerald-600 text-white font-medium cursor-pointer"
                             >
-                              Saqlash
+                              {t("dashboard.groups.save")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingGroupFeeId(null)}
                               className="px-2 py-1 text-[11px] rounded bg-slate-100 text-slate-600 cursor-pointer"
                             >
-                              Bekor
+                              {t("dashboard.groups.cancel")}
                             </button>
                           </>
                         ) : (
@@ -843,7 +872,7 @@ export const AdminDashboardPage: React.FC = () => {
                             }}
                             className="px-2 py-0.5 text-xs rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium cursor-pointer"
                           >
-                            {g.monthly_fee !== null ? formatUzs(g.monthly_fee) : "Belgilash"}
+                            {g.monthly_fee !== null ? formatMoney(g.monthly_fee) : t("dashboard.groups.setFee")}
                           </button>
                         )}
                       </div>
@@ -853,9 +882,9 @@ export const AdminDashboardPage: React.FC = () => {
                       <div className="flex flex-wrap gap-2">
                         {(
                           [
-                            ["python_compiler_override", "Python"],
-                            ["ielts_module_override", "IELTS"],
-                            ["server_video_upload_override", "Video Upload"],
+                            ["python_compiler_override", t("dashboard.features.python")],
+                            ["ielts_module_override", t("dashboard.features.ielts")],
+                            ["server_video_upload_override", t("dashboard.features.videoUpload")],
                           ] as const
                         ).map(([field, label]) => {
                           const val = g.overrides[field];
@@ -887,22 +916,24 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <h3 className="text-xs font-semibold uppercase text-slate-500 mb-2">
-                    Assigned Teachers ({members.teachers.length})
+                    {t("dashboard.groups.assignedTeachers", { count: members.teachers.length })}
                   </h3>
                   <div className="space-y-1.5">
-                    {members.teachers.map((t) => (
+                    {members.teachers.map((teacher) => (
                       <div
-                        key={t.id}
+                        key={teacher.id}
                         className="flex items-center justify-between text-xs p-2 rounded bg-slate-50"
                       >
-                        <span>{t.full_name}</span>
+                        <span>{teacher.full_name}</span>
                         <button
                           type="button"
                           onClick={async () => {
-                            await adminApi.removeTeacher(inspectedGroupId, t.id);
-                            notify("Teacher removed from group.", "success");
+                            await adminApi.removeTeacher(inspectedGroupId, teacher.id);
+                            notify(t("dashboard.toasts.teacherRemoved"), "success");
                             await loadAll();
                           }}
+                          title={t("dashboard.groups.removeTeacherTitle")}
+                          aria-label={t("dashboard.groups.removeTeacherTitle")}
                           className="text-slate-400 hover:text-rose-600 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -914,7 +945,7 @@ export const AdminDashboardPage: React.FC = () => {
 
                 <div>
                   <h3 className="text-xs font-semibold uppercase text-slate-500 mb-2">
-                    Enrolled Students ({members.students.length})
+                    {t("dashboard.groups.enrolledStudents", { count: members.students.length })}
                   </h3>
                   <div className="space-y-2">
                     {members.students.map((s) => (
@@ -924,11 +955,14 @@ export const AdminDashboardPage: React.FC = () => {
                             <div className="font-medium text-slate-900">{s.full_name}</div>
                             <div className="text-[11px] text-slate-500">
                               {s.custom_monthly_fee !== null
-                                ? `Maxsus: ${formatUzs(s.custom_monthly_fee)}`
-                                : "Guruh narxi"}
+                                ? t("dashboard.groups.customFeeDisplay", {
+                                    amount: formatMoney(s.custom_monthly_fee),
+                                  })
+                                : t("dashboard.groups.groupFeeDisplay")}
                               {s.discount_percent > 0 ? ` • -${s.discount_percent}%` : ""}
                               {" • "}
-                              {s.billing_start_month || "—"} → {s.billing_end_month || "faol"}
+                              {s.billing_start_month || "—"} →{" "}
+                              {s.billing_end_month || t("dashboard.groups.activeStatus")}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -941,15 +975,17 @@ export const AdminDashboardPage: React.FC = () => {
                               }
                               className="px-2 py-1 text-[11px] rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-medium cursor-pointer"
                             >
-                              Narx / Chegirma
+                              {t("dashboard.groups.feeDiscountBtn")}
                             </button>
                             <button
                               type="button"
                               onClick={async () => {
                                 await adminApi.unenrollStudent(inspectedGroupId, s.id);
-                                notify("Student removed from group.", "success");
+                                notify(t("dashboard.toasts.studentRemoved"), "success");
                                 await loadAll();
                               }}
+                              title={t("dashboard.groups.removeStudentTitle")}
+                              aria-label={t("dashboard.groups.removeStudentTitle")}
                               className="text-slate-400 hover:text-rose-600 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -961,7 +997,7 @@ export const AdminDashboardPage: React.FC = () => {
                           <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2">
                             <div>
                               <label className="block text-[10px] text-slate-500 mb-0.5">
-                                Maxsus narx (bo'sh = guruh)
+                                {t("dashboard.groups.customFeeInputLabel")}
                               </label>
                               <input
                                 type="number"
@@ -969,13 +1005,13 @@ export const AdminDashboardPage: React.FC = () => {
                                 step={50000}
                                 value={enCustomFee}
                                 onChange={(e) => setEnCustomFee(e.target.value)}
-                                placeholder="so'm"
+                                placeholder={t("dashboard.groups.currencyPlaceholder")}
                                 className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
                               />
                             </div>
                             <div>
                               <label className="block text-[10px] text-slate-500 mb-0.5">
-                                Chegirma (%)
+                                {t("dashboard.groups.discountInputLabel")}
                               </label>
                               <input
                                 type="number"
@@ -988,7 +1024,7 @@ export const AdminDashboardPage: React.FC = () => {
                             </div>
                             <div>
                               <label className="block text-[10px] text-slate-500 mb-0.5">
-                                Boshlanish oyi
+                                {t("dashboard.groups.startMonthLabel")}
                               </label>
                               <input
                                 type="month"
@@ -999,7 +1035,7 @@ export const AdminDashboardPage: React.FC = () => {
                             </div>
                             <div>
                               <label className="block text-[10px] text-slate-500 mb-0.5">
-                                Tugash oyi (ketganda)
+                                {t("dashboard.groups.endMonthLabel")}
                               </label>
                               <input
                                 type="month"
@@ -1014,14 +1050,14 @@ export const AdminDashboardPage: React.FC = () => {
                                 onClick={() => setEditingEnrollmentId(null)}
                                 className="px-2.5 py-1 text-[11px] rounded bg-slate-200 text-slate-700 cursor-pointer"
                               >
-                                Bekor
+                                {t("dashboard.groups.cancel")}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleSaveEnrollmentBilling(s.enrollment_id)}
                                 className="px-2.5 py-1 text-[11px] rounded bg-emerald-600 text-white font-medium cursor-pointer"
                               >
-                                Saqlash
+                                {t("dashboard.groups.save")}
                               </button>
                             </div>
                           </div>

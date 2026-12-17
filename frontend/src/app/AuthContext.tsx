@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { authApi } from "../api/endpoints";
+import i18n, { normalizeAppLanguage, setAppLanguage } from "../core/i18n";
 import type { AuthUser } from "../types/lms";
 
 export interface LoginResult {
@@ -31,6 +32,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     try {
       const me = await authApi.me();
+      if (me.preferred_language) {
+        setAppLanguage(normalizeAppLanguage(me.preferred_language));
+      }
       setUser(me);
     } catch {
       localStorage.removeItem("lms_access_token");
@@ -51,11 +55,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { mfaPendingToken: tokens.mfa_token };
     }
     if (!tokens.access_token || !tokens.refresh_token) {
-      throw new Error("Kirish tokenlari olinmadi.");
+      throw new Error(i18n.t("errors:UNAUTHORIZED"));
     }
     localStorage.setItem("lms_access_token", tokens.access_token);
     localStorage.setItem("lms_refresh_token", tokens.refresh_token);
     const me = await authApi.me();
+    if (me.preferred_language) {
+      setAppLanguage(normalizeAppLanguage(me.preferred_language));
+    }
     setUser(me);
     return { user: me };
   };
@@ -69,6 +76,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem("lms_access_token", tokens.access_token);
     localStorage.setItem("lms_refresh_token", tokens.refresh_token);
     const me = await authApi.me();
+    if (me.preferred_language) {
+      setAppLanguage(normalizeAppLanguage(me.preferred_language));
+    }
     setUser(me);
     return me;
   };

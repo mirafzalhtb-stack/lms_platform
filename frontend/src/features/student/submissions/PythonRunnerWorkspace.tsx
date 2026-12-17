@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import Editor from "@monaco-editor/react";
 import { CheckCircle2, FlaskConical, Play, Send, Square, Terminal, XCircle } from "lucide-react";
 import { getApiErrorMessage } from "../../../api/client";
@@ -17,10 +18,20 @@ interface TestResultItem {
   actual: string;
 }
 
+type RunnerStatus =
+  | { kind: "ready" }
+  | { kind: "loadingRuntime" }
+  | { kind: "custom"; message: string }
+  | { kind: "terminated" }
+  | { kind: "finished"; ms: number }
+  | { kind: "timedOut" }
+  | { kind: "testsFinished"; passed: number; total: number };
+
 export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ assignment }) => {
+  const { t } = useTranslation("student");
   const { notify } = useToast();
   const [code, setCode] = useState(
-    assignment.python_config?.starter_code || "# Write your Python code here\nprint('Hello LMS!')\n"
+    () => assignment.python_config?.starter_code || t("python.starterCode")
   );
   const [stdin, setStdin] = useState("");
   const [stdout, setStdout] = useState("");
@@ -28,7 +39,7 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
   const [exitCode, setExitCode] = useState<number>(0);
   const [execTimeMs, setExecTimeMs] = useState<number>(0);
   const [running, setRunning] = useState(false);
-  const [status, setStatus] = useState<string>("Ready (In-browser Pyodide WASM)");
+  const [status, setStatus] = useState<RunnerStatus>({ kind: "ready" });
   const [testResults, setTestResults] = useState<TestResultItem[]>([]);
 
   const workerRef = useRef<Worker | null>(null);
@@ -58,12 +69,16 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
         timeoutRef.current = window.setTimeout(() => {
           worker.terminate();
           workerRef.current = null;
-          reject(new Error(`Execution timed out after ${limit} ms.`));
+          reject(new Error(t("python.errorTimedOut", { limit })));
         }, limit);
 
         worker.onmessage = (event) => {
           if (event.data.type === "status") {
-            setStatus(event.data.message);
+            if (event.data.message === "Loading Python runtime (Pyodide)...") {
+              setStatus({ kind: "loadingRuntime" });
+            } else {
+              setStatus({ kind: "custom", message: String(event.data.message ?? "") });
+            }
           } else if (event.data.type === "result") {
             if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
             resolve({
@@ -84,9 +99,9 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
     workerRef.current?.terminate();
     workerRef.current = null;
     setRunning(false);
-    setStderr("Execution stopped by user.");
+    setStderr(t("python.stoppedByUser"));
     setExitCode(124);
-    setStatus("Terminated");
+    setStatus({ kind: "terminated" });
   };
 
   const runCode = async () => {
@@ -99,11 +114,11 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
       setStderr(res.stderr);
       setExitCode(res.exitCode);
       setExecTimeMs(res.executionTimeMs);
-      setStatus(`Finished in ${res.executionTimeMs} ms`);
+      setStatus({ kind: "finished", ms: res.executionTimeMs });
     } catch (err) {
       setStderr(err instanceof Error ? err.message : String(err));
       setExitCode(124);
-      setStatus("Timed out");
+      setStatus({ kind: "timedOut" });
     } finally {
       setRunning(false);
     }
@@ -124,14 +139,14 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
           name: tc.name,
           passed: res.exitCode === 0 && actual === expected,
           expected,
-          actual: res.stderr ? `ERR: ${res.stderr.trim()}` : actual,
+          actual: res.stderr ? t("python.errPrefix", { message: res.stderr.trim() }) : actual,
         });
       }
       setTestResults(results);
       const passedCount = results.filter((r) => r.passed).length;
-      setStatus(`Tests finished: ${passedCount}/${results.length} passed`);
+      setStatus({ kind: "testsFinished", passed: passedCount, total: results.length });
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Test execution interrupted", "error");
+      notify(err instanceof Error ? err.message : t("python.toastTestInterrupted"), "error");
     } finally {
       setRunning(false);
     }
@@ -148,25 +163,42 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
         execution_time_ms: execTimeMs,
         test_results_json: testResults.map((r) => ({ ...r })),
       });
-      notify("Python solution and execution output submitted!", "success");
+      notify(t("python.toastSubmitted"), "success");
     } catch (err) {
-      notify(getApiErrorMessage(err, "Failed to submit Python solution."), "error");
+      notify(getApiErrorMessage(err, t("python.toastSubmitError")), "error");
     }
   };
 
   const visibleTests = assignment.python_config?.test_cases ?? [];
+  const statusText =
+    status.kind === "ready"
+      ? t("python.status.ready")
+      : status.kind === "loadingRuntime"
+        ? t("python.status.loadingRuntime")
+        : status.kind === "terminated"
+          ? t("python.status.terminated")
+          : status.kind === "finished"
+            ? t("python.status.finished", { ms: status.ms })
+            : status.kind === "timedOut"
+              ? t("python.status.timedOut")
+              : status.kind === "testsFinished"
+                ? t("python.status.testsFinished", {
+                    passed: status.passed,
+                    total: status.total,
+                  })
+                : status.message;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
         <div className="text-xs text-slate-600 flex items-center gap-2">
           <Terminal className="w-4 h-4 text-emerald-600" />
-          <span>{status}</span>
+          <span>{statusText}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2.5 py-1.5 text-xs border border-emerald-200 rounded-lg bg-emerald-50 text-emerald-700 font-medium">
-            In-Browser (Pyodide)
+            {t("python.runtimeBadge")}
           </span>
           {!running ? (
             <>
@@ -175,7 +207,7 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
                 onClick={() => void runCode()}
                 className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Play className="w-3.5 h-3.5" /> Run Python
+                <Play className="w-3.5 h-3.5" /> {t("python.runButton")}
               </button>
               {visibleTests.length > 0 && (
                 <button
@@ -183,7 +215,8 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
                   onClick={() => void runTestCases()}
                   className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <FlaskConical className="w-3.5 h-3.5" /> Run Tests ({visibleTests.length})
+                  <FlaskConical className="w-3.5 h-3.5" />{" "}
+                  {t("python.runTestsButton", { count: visibleTests.length })}
                 </button>
               )}
             </>
@@ -193,7 +226,7 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
               onClick={stopExecution}
               className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Square className="w-3.5 h-3.5" /> Stop
+              <Square className="w-3.5 h-3.5" /> {t("python.stopButton")}
             </button>
           )}
           <button
@@ -201,7 +234,7 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
             onClick={() => void handleSubmit()}
             className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Send className="w-3.5 h-3.5" /> Submit Solution
+            <Send className="w-3.5 h-3.5" /> {t("python.submitButton")}
           </button>
         </div>
       </div>
@@ -220,20 +253,24 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
 
         <div className="flex flex-col gap-3">
           <div className="bg-white border border-slate-200 rounded-xl p-3">
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">Standard Input (stdin)</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+              {t("python.stdinLabel")}
+            </label>
             <textarea
               rows={3}
               value={stdin}
               onChange={(e) => setStdin(e.target.value)}
-              placeholder="Optional input lines for input()..."
+              placeholder={t("python.stdinPlaceholder")}
               className="w-full p-2 text-xs font-mono border border-slate-300 rounded-lg"
             />
           </div>
 
           <div className="bg-slate-950 text-slate-100 rounded-xl p-3.5 flex-1 flex flex-col">
-            <div className="text-[11px] font-semibold uppercase text-slate-400 mb-2">Console Output</div>
+            <div className="text-[11px] font-semibold uppercase text-slate-400 mb-2">
+              {t("python.consoleOutput")}
+            </div>
             <pre className="text-xs font-mono text-emerald-300 whitespace-pre-wrap flex-1 overflow-y-auto">
-              {stdout || (stderr ? "" : "Click 'Run Python' to execute your code in-browser.")}
+              {stdout || (stderr ? "" : t("python.consoleEmptyHint"))}
             </pre>
             {stderr && (
               <pre className="text-xs font-mono text-rose-400 whitespace-pre-wrap mt-2 pt-2 border-t border-slate-800">
@@ -246,7 +283,9 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
 
       {testResults.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
-          <div className="text-xs font-semibold text-slate-700 uppercase">Test Case Results</div>
+          <div className="text-xs font-semibold text-slate-700 uppercase">
+            {t("python.testResultsTitle")}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {testResults.map((r) => (
               <div
@@ -265,7 +304,10 @@ export const PythonRunnerWorkspace: React.FC<PythonRunnerWorkspaceProps> = ({ as
                 </div>
                 {!r.passed && (
                   <div className="mt-1 font-mono text-[11px] text-slate-700">
-                    Expected: {r.expected || "(empty)"} | Got: {r.actual || "(empty)"}
+                    {t("python.expectedVsActual", {
+                      expected: r.expected || t("python.emptyValue"),
+                      actual: r.actual || t("python.emptyValue"),
+                    })}
                   </div>
                 )}
               </div>

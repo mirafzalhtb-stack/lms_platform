@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,17 +18,19 @@ import {
   type StudentAttendanceResponse,
   type StudentVideoQuestionOverview,
 } from "../../api/endpoints";
+import { formatDate } from "../../core/format";
 import type { StudyGroup } from "../../types/lms";
 import { PaymentSubmitModal } from "./PaymentSubmitModal";
 
-function fmtTime(sec: number | null): string {
-  if (sec === null) return "General";
+function fmtTime(sec: number | null, generalLabel: string): string {
+  if (sec === null) return generalLabel;
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 export const StudentDashboardPage: React.FC = () => {
+  const { t } = useTranslation("student");
   const [groups, setGroups] = useState<StudyGroup[]>([]);
   const [questions, setQuestions] = useState<StudentVideoQuestionOverview[]>([]);
   const [attendance, setAttendance] = useState<StudentAttendanceResponse | null>(null);
@@ -64,9 +67,9 @@ export const StudentDashboardPage: React.FC = () => {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">My Enrolled Courses</h1>
+          <h1 className="text-2xl font-bold text-slate-900">{t("dashboard.title")}</h1>
           <p className="text-sm text-slate-500">
-            Open a study group to explore interactive lessons, save video reminder questions, and complete assignments.
+            {t("dashboard.subtitle")}
           </p>
         </div>
         <button
@@ -74,7 +77,7 @@ export const StudentDashboardPage: React.FC = () => {
           onClick={() => setShowPaymentModal(true)}
           className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
         >
-          <Receipt className="w-4 h-4" /> To&apos;lov cheki yuborish
+          <Receipt className="w-4 h-4" /> {t("dashboard.submitReceipt")}
         </button>
       </div>
 
@@ -116,15 +119,17 @@ export const StudentDashboardPage: React.FC = () => {
 
                   {isBlocked && (
                     <div className="mt-3 p-2.5 rounded-lg bg-rose-100/80 text-rose-800 text-xs leading-snug">
-                      {pay?.reason || "To'lov qilinmagani sababli darsliklar bloklangan."}
+                      {pay?.reason || t("dashboard.blockedFallback")}
                     </div>
                   )}
                   {!isBlocked && pay?.is_in_grace_period && (
                     <div className="mt-3 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        Yangi talaba haftasi: {pay.grace_period_ends_at} gacha darslar ochiq (
-                        {pay.days_until_block} kun qoldi)
+                        {t("dashboard.gracePeriodBanner", {
+                          date: formatDate(pay.grace_period_ends_at),
+                          days: pay.days_until_block,
+                        })}
                       </span>
                     </div>
                   )}
@@ -132,7 +137,10 @@ export const StudentDashboardPage: React.FC = () => {
                     <div className="mt-3 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-center gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        To&apos;lov muddati: {pay.due_day}-sanagacha ({pay.days_until_block} kun qoldi)
+                        {t("dashboard.paymentDueWarning", {
+                          dueDay: pay.due_day,
+                          days: pay.days_until_block,
+                        })}
                       </span>
                     </div>
                   )}
@@ -142,7 +150,7 @@ export const StudentDashboardPage: React.FC = () => {
                     isBlocked ? "text-rose-600" : "text-indigo-600"
                   }`}
                 >
-                  {isBlocked ? "Bloklangan — Ma'muriyatga murojaat qiling" : "Open Lessons & Assignments"}
+                  {isBlocked ? t("dashboard.blockedAction") : t("dashboard.openLessonsAction")}
                 </div>
               </Link>
             );
@@ -150,7 +158,7 @@ export const StudentDashboardPage: React.FC = () => {
 
           {groups.length === 0 && (
             <div className="sm:col-span-2 bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-sm text-slate-500">
-              You are not enrolled in any study groups yet.
+              {t("dashboard.emptyGroups")}
             </div>
           )}
         </div>
@@ -161,7 +169,7 @@ export const StudentDashboardPage: React.FC = () => {
               <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
                 <div className="flex items-center gap-2">
                   <CalendarCheck className="w-4 h-4 text-emerald-600" />
-                  <h2 className="font-semibold text-sm text-slate-900">Mening davomatim</h2>
+                  <h2 className="font-semibold text-sm text-slate-900">{t("dashboard.attendanceTitle")}</h2>
                 </div>
                 {attendance.summary.attendance_rate_pct !== null && (
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
@@ -172,19 +180,19 @@ export const StudentDashboardPage: React.FC = () => {
               <div className="grid grid-cols-4 gap-1.5 text-center text-[11px]">
                 <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700">
                   <div className="font-bold text-sm">{attendance.summary.present}</div>
-                  <div>Keldi</div>
+                  <div>{t("dashboard.attendanceStatus.present")}</div>
                 </div>
                 <div className="p-2 rounded-lg bg-amber-50 text-amber-700">
                   <div className="font-bold text-sm">{attendance.summary.late}</div>
-                  <div>Kech</div>
+                  <div>{t("dashboard.attendanceStatus.late")}</div>
                 </div>
                 <div className="p-2 rounded-lg bg-blue-50 text-blue-700">
                   <div className="font-bold text-sm">{attendance.summary.excused}</div>
-                  <div>Sababli</div>
+                  <div>{t("dashboard.attendanceStatus.excused")}</div>
                 </div>
                 <div className="p-2 rounded-lg bg-rose-50 text-rose-700">
                   <div className="font-bold text-sm">{attendance.summary.absent}</div>
-                  <div>Kelmadi</div>
+                  <div>{t("dashboard.attendanceStatus.absent")}</div>
                 </div>
               </div>
               {attendance.records.length > 0 && (
@@ -192,9 +200,11 @@ export const StudentDashboardPage: React.FC = () => {
                   {attendance.records.slice(0, 6).map((r) => (
                     <div key={r.id} className="flex items-center justify-between text-xs py-1 border-b border-slate-50">
                       <span className="text-slate-600 truncate">
-                        {r.session_date} • {r.group_name}
+                        {formatDate(r.session_date)} • {r.group_name}
                       </span>
-                      <span className="font-medium uppercase text-[10px] text-slate-700">{r.status}</span>
+                      <span className="font-medium uppercase text-[10px] text-slate-700">
+                        {t(`dashboard.attendanceStatus.${r.status}`, { defaultValue: r.status })}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -206,8 +216,8 @@ export const StudentDashboardPage: React.FC = () => {
           <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
             <MessageSquareQuote className="w-4 h-4 text-amber-600" />
             <div>
-              <h2 className="font-semibold text-sm text-slate-900">Questions to Ask in Class</h2>
-              <p className="text-xs text-slate-500">All timestamped notes across your videos</p>
+              <h2 className="font-semibold text-sm text-slate-900">{t("dashboard.questionsTitle")}</h2>
+              <p className="text-xs text-slate-500">{t("dashboard.questionsSubtitle")}</p>
             </div>
           </div>
 
@@ -224,14 +234,15 @@ export const StudentDashboardPage: React.FC = () => {
                     to={`/student/groups/${q.group_id}?materialId=${q.material_id}`}
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-mono text-[11px]"
                   >
-                    <Clock className="w-3 h-3" /> {fmtTime(q.timestamp_seconds)}
+                    <Clock className="w-3 h-3" /> {fmtTime(q.timestamp_seconds, t("dashboard.generalTimestamp"))}
                   </Link>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => void toggleResolved(q)}
                       className="text-slate-400 hover:text-emerald-600 cursor-pointer"
-                      title="Toggle asked"
+                      title={t("dashboard.toggleResolvedTitle")}
+                      aria-label={t("dashboard.toggleResolvedTitle")}
                     >
                       <CheckCircle2 className={`w-4 h-4 ${q.is_resolved ? "text-emerald-600" : ""}`} />
                     </button>
@@ -239,7 +250,8 @@ export const StudentDashboardPage: React.FC = () => {
                       type="button"
                       onClick={() => void deleteQuestion(q.id)}
                       className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                      title="Delete"
+                      title={t("dashboard.deleteQuestionTitle")}
+                      aria-label={t("dashboard.deleteQuestionTitle")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -253,7 +265,7 @@ export const StudentDashboardPage: React.FC = () => {
             ))}
             {questions.length === 0 && (
               <p className="text-xs text-slate-400 text-center py-6">
-                No saved video questions yet.
+                {t("dashboard.emptyQuestions")}
               </p>
             )}
           </div>

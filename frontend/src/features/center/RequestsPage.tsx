@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Check, ClipboardList, FileText, Plus, Send, X } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import {
@@ -9,42 +10,29 @@ import {
 } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatDate, formatDateTime } from "../../core/format";
 import type { StudyGroup } from "../../types/lms";
 
-const REQUEST_TYPE_LABELS: Record<StudentRequestType, { label: string; hint: string; badge: string }> = {
-  freeze: {
-    label: "Muzlatish (Ta'til)",
-    hint: "Kasallik yoki safar sabab darslarni vaqtincha muzlatish",
-    badge: "bg-sky-100 text-sky-800",
-  },
-  group_transfer: {
-    label: "Guruh / Vaqt almashtirish",
-    hint: "Boshqa vaqtdagi yoki darajadagi guruhga o'tish so'rovi",
-    badge: "bg-indigo-100 text-indigo-800",
-  },
-  support_class: {
-    label: "Qo'shimcha dars (Support)",
-    hint: "Tushunmagan mavzu bo'yicha ustoz/support bilan qo'shimcha mashg'ulot",
-    badge: "bg-emerald-100 text-emerald-800",
-  },
-  payment_extension: {
-    label: "To'lov muddatini uzaytirish",
-    hint: "To'lovni bir necha kunga kechiktirib, darslarni ochiq qoldirish",
-    badge: "bg-amber-100 text-amber-800",
-  },
-  certificate: {
-    label: "Sertifikat / Ma'lumotnoma",
-    hint: "Kurs yoki level tugaganligi haqida sertifikat olish",
-    badge: "bg-purple-100 text-purple-800",
-  },
-  other: {
-    label: "Boshqa murojaat",
-    hint: "Ma'muriyat yoki ustozga umumiy murojaat",
-    badge: "bg-slate-100 text-slate-700",
-  },
+const REQUEST_TYPE_BADGES: Record<StudentRequestType, string> = {
+  freeze: "bg-sky-100 text-sky-800",
+  group_transfer: "bg-indigo-100 text-indigo-800",
+  support_class: "bg-emerald-100 text-emerald-800",
+  payment_extension: "bg-amber-100 text-amber-800",
+  certificate: "bg-purple-100 text-purple-800",
+  other: "bg-slate-100 text-slate-700",
 };
 
+const REQUEST_TYPE_KEYS: StudentRequestType[] = [
+  "freeze",
+  "group_transfer",
+  "support_class",
+  "payment_extension",
+  "certificate",
+  "other",
+];
+
 export const RequestsPage: React.FC = () => {
+  const { t } = useTranslation("center");
   const { user } = useAuth();
   const { notify } = useToast();
   const isStudent = user?.role === "student";
@@ -98,7 +86,7 @@ export const RequestsPage: React.FC = () => {
       await centerApi.createRequest({
         request_type: reqType,
         group_id: groupId || null,
-        title: title.trim() || REQUEST_TYPE_LABELS[reqType].label,
+        title: title.trim() || t(`requests.types.${reqType}.label`),
         details: details.trim(),
         desired_date: desiredDate || null,
         extra_days: extraDays ? Number(extraDays) : null,
@@ -107,10 +95,10 @@ export const RequestsPage: React.FC = () => {
       setDetails("");
       setDesiredDate("");
       setExtraDays("");
-      notify("Arizangiz muvaffaqiyatli yuborildi!", "success");
+      notify(t("requests.toasts.submitted"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Arizani yuborib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("requests.toasts.submitError")), "error");
     } finally {
       setSubmitting(false);
     }
@@ -128,16 +116,16 @@ export const RequestsPage: React.FC = () => {
       notify(
         reviewing.action === "approve"
           ? res.auto_unlocked
-            ? "Ariza tasdiqlandi va talabaning darslari avtomatik ochildi!"
-            : "Ariza tasdiqlandi."
-          : "Ariza rad etildi.",
+            ? t("requests.toasts.approvedAutoUnlocked")
+            : t("requests.toasts.approved")
+          : t("requests.toasts.rejected"),
         "success"
       );
       setReviewing(null);
       setReviewNote("");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Amalni bajarib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("requests.toasts.reviewError")), "error");
     } finally {
       setSubmittingReview(false);
     }
@@ -156,12 +144,10 @@ export const RequestsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <ClipboardList className="w-6 h-6 text-indigo-600" />
-            Talabalar arizalari va murojaatlari
+            {t("requests.title")}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {isStudent
-              ? "Muzlatish, guruh almashtirish, support dars, to'lov muddatini uzaytirish yoki sertifikat so'rovi yuboring."
-              : "Talabalardan kelgan so'rovlarni ko'rib chiqing, tasdiqlang yoki izoh bilan javob bering."}
+            {isStudent ? t("requests.subtitleStudent") : t("requests.subtitleStaff")}
           </p>
         </div>
 
@@ -172,7 +158,7 @@ export const RequestsPage: React.FC = () => {
             className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {showForm ? "Formani yopish" : "Yangi ariza yuborish"}
+            {showForm ? t("requests.closeForm") : t("requests.newRequestBtn")}
           </button>
         )}
       </div>
@@ -183,38 +169,37 @@ export const RequestsPage: React.FC = () => {
           onSubmit={handleSubmitRequest}
           className="bg-white border border-indigo-200 rounded-xl p-5 space-y-4 shadow-xs"
         >
-          <div className="font-semibold text-sm text-slate-900">Yangi ariza yaratish</div>
+          <div className="font-semibold text-sm text-slate-900">{t("requests.form.heading")}</div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-            {(Object.keys(REQUEST_TYPE_LABELS) as StudentRequestType[]).map((key) => {
-              const meta = REQUEST_TYPE_LABELS[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setReqType(key)}
-                  className={`p-2.5 rounded-lg border text-left text-xs transition cursor-pointer ${
-                    reqType === key
-                      ? "bg-indigo-600 text-white border-indigo-600"
-                      : "bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300"
-                  }`}
-                >
-                  <div className="font-semibold leading-tight">{meta.label}</div>
-                </button>
-              );
-            })}
+            {REQUEST_TYPE_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setReqType(key)}
+                className={`p-2.5 rounded-lg border text-left text-xs transition cursor-pointer ${
+                  reqType === key
+                    ? "bg-indigo-600 text-white border-indigo-600"
+                    : "bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300"
+                }`}
+              >
+                <div className="font-semibold leading-tight">{t(`requests.types.${key}.label`)}</div>
+              </button>
+            ))}
           </div>
-          <p className="text-xs text-slate-500">{REQUEST_TYPE_LABELS[reqType].hint}</p>
+          <p className="text-xs text-slate-500">{t(`requests.types.${reqType}.hint`)}</p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Guruh</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                {t("requests.form.groupLabel")}
+              </label>
               <select
                 value={groupId}
                 onChange={(e) => setGroupId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
               >
-                <option value="">Umumiy (barcha guruhlar)</option>
+                <option value="">{t("requests.form.allGroupsOption")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} ({g.code})
@@ -224,7 +209,7 @@ export const RequestsPage: React.FC = () => {
             </div>
             <div>
               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Sana (ixtiyoriy)
+                {t("requests.form.dateLabel")}
               </label>
               <input
                 type="date"
@@ -236,13 +221,13 @@ export const RequestsPage: React.FC = () => {
             {(reqType === "freeze" || reqType === "payment_extension") && (
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Necha kunga (1–60)
+                  {t("requests.form.daysLabel")}
                 </label>
                 <input
                   type="number"
                   min={1}
                   max={60}
-                  placeholder="Masalan: 7"
+                  placeholder={t("requests.form.daysPlaceholder")}
                   value={extraDays}
                   onChange={(e) => setExtraDays(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
@@ -253,7 +238,7 @@ export const RequestsPage: React.FC = () => {
 
           <input
             required
-            placeholder="Qisqacha sarlavha (masalan: Kechki 18:00 guruhga o'tish)"
+            placeholder={t("requests.form.titlePlaceholder")}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -261,7 +246,7 @@ export const RequestsPage: React.FC = () => {
           <textarea
             required
             rows={3}
-            placeholder="Sabab va batafsil izohingizni yozing..."
+            placeholder={t("requests.form.detailsPlaceholder")}
             value={details}
             onChange={(e) => setDetails(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -272,7 +257,8 @@ export const RequestsPage: React.FC = () => {
             disabled={submitting}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Send className="w-3.5 h-3.5" /> {submitting ? "Yuborilmoqda..." : "Arizani yuborish"}
+            <Send className="w-3.5 h-3.5" />{" "}
+            {submitting ? t("requests.form.submitting") : t("requests.form.submit")}
           </button>
         </form>
       )}
@@ -282,10 +268,10 @@ export const RequestsPage: React.FC = () => {
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center gap-1.5">
           {(
             [
-              ["pending", "Kutilmoqda"],
-              ["approved", "Tasdiqlangan"],
-              ["rejected", "Rad etilgan"],
-              ["all", "Hammasi"],
+              ["pending", t("requests.tabs.pending")],
+              ["approved", t("requests.tabs.approved")],
+              ["rejected", t("requests.tabs.rejected")],
+              ["all", t("requests.tabs.all")],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -305,13 +291,17 @@ export const RequestsPage: React.FC = () => {
 
         <div className="divide-y divide-slate-100">
           {requests.map((r) => {
-            const typeMeta = REQUEST_TYPE_LABELS[r.request_type] ?? REQUEST_TYPE_LABELS.other;
+            const safeType: StudentRequestType = REQUEST_TYPE_BADGES[r.request_type]
+              ? r.request_type
+              : "other";
             return (
               <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${typeMeta.badge}`}>
-                      {typeMeta.label}
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${REQUEST_TYPE_BADGES[safeType]}`}
+                    >
+                      {t(`requests.types.${safeType}.label`)}
                     </span>
                     <span className="font-semibold text-sm text-slate-900">{r.title}</span>
                     <span
@@ -324,27 +314,35 @@ export const RequestsPage: React.FC = () => {
                       }`}
                     >
                       {r.status === "approved"
-                        ? "Tasdiqlangan"
+                        ? t("requests.tabs.approved")
                         : r.status === "rejected"
-                          ? "Rad etilgan"
-                          : "Kutilmoqda"}
+                          ? t("requests.tabs.rejected")
+                          : t("requests.tabs.pending")}
                     </span>
                   </div>
                   <p className="text-xs text-slate-700 whitespace-pre-wrap">{r.details}</p>
                   <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
                     {!isStudent && (
                       <span>
-                        Talaba: <strong className="text-slate-700">{r.student_name}</strong>
+                        {t("requests.item.studentLabel")}{" "}
+                        <strong className="text-slate-700">{r.student_name}</strong>
                       </span>
                     )}
-                    {r.group_name && <span>Guruh: {r.group_name}</span>}
-                    {r.desired_date && <span>Sana: {r.desired_date}</span>}
-                    {r.extra_days && <span>Muddat: {r.extra_days} kun</span>}
-                    <span>Yuborildi: {new Date(r.created_at).toLocaleString()}</span>
+                    {r.group_name && <span>{t("requests.item.groupLabel", { name: r.group_name })}</span>}
+                    {r.desired_date && (
+                      <span>{t("requests.item.dateLabel", { date: formatDate(r.desired_date) })}</span>
+                    )}
+                    {r.extra_days && <span>{t("requests.item.daysLabel", { days: r.extra_days })}</span>}
+                    <span>{t("requests.item.submittedLabel", { date: formatDateTime(r.created_at) })}</span>
                   </div>
                   {r.review_note && (
                     <div className="text-xs p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
-                      <strong>Javob ({r.reviewed_by_name ?? "Ma'muriyat"}):</strong> {r.review_note}
+                      <strong>
+                        {t("requests.item.replyLabel", {
+                          reviewer: r.reviewed_by_name ?? t("requests.item.defaultReviewer"),
+                        })}
+                      </strong>{" "}
+                      {r.review_note}
                     </div>
                   )}
                 </div>
@@ -359,7 +357,7 @@ export const RequestsPage: React.FC = () => {
                       }}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Check className="w-3.5 h-3.5" /> Tasdiqlash
+                      <Check className="w-3.5 h-3.5" /> {t("requests.item.approveBtn")}
                     </button>
                     <button
                       type="button"
@@ -369,7 +367,7 @@ export const RequestsPage: React.FC = () => {
                       }}
                       className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" /> Rad etish
+                      <X className="w-3.5 h-3.5" /> {t("requests.item.rejectBtn")}
                     </button>
                   </div>
                 )}
@@ -379,7 +377,7 @@ export const RequestsPage: React.FC = () => {
           {requests.length === 0 && (
             <div className="p-10 text-center text-sm text-slate-400 flex flex-col items-center gap-2">
               <FileText className="w-8 h-8 text-slate-300" />
-              <span>Ushbu bo&apos;limda arizalar yo&apos;q.</span>
+              <span>{t("requests.item.empty")}</span>
             </div>
           )}
         </div>
@@ -394,11 +392,15 @@ export const RequestsPage: React.FC = () => {
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-sm text-slate-900">
-                {reviewing.action === "approve" ? "Arizani tasdiqlash" : "Arizani rad etish"}
+                {reviewing.action === "approve"
+                  ? t("requests.modal.approveTitle")
+                  : t("requests.modal.rejectTitle")}
               </h3>
               <button
                 type="button"
                 onClick={() => setReviewing(null)}
+                title={t("requests.modal.close")}
+                aria-label={t("requests.modal.close")}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -409,14 +411,14 @@ export const RequestsPage: React.FC = () => {
               <div>{reviewing.item.title}</div>
               {reviewing.action === "approve" && reviewing.item.request_type === "payment_extension" && (
                 <div className="mt-1.5 text-emerald-700 font-medium">
-                  Tasdiqlanganda talabaning guruh darslari avtomatik ochiladi (Force Unlock).
+                  {t("requests.modal.autoUnlockHint")}
                 </div>
               )}
             </div>
             <textarea
               rows={3}
               required={reviewing.action === "reject"}
-              placeholder="Talabaga ko'rinadigan javob / izoh..."
+              placeholder={t("requests.modal.notePlaceholder")}
               value={reviewNote}
               onChange={(e) => setReviewNote(e.target.value)}
               className="w-full p-2.5 border border-slate-300 rounded-lg text-xs"
@@ -427,7 +429,7 @@ export const RequestsPage: React.FC = () => {
                 onClick={() => setReviewing(null)}
                 className="px-3.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer"
               >
-                Bekor qilish
+                {t("requests.modal.cancel")}
               </button>
               <button
                 type="submit"
@@ -438,7 +440,11 @@ export const RequestsPage: React.FC = () => {
                     : "bg-rose-600 hover:bg-rose-700"
                 }`}
               >
-                {submittingReview ? "Saqlanmoqda..." : "Tasdiqlash"}
+                {submittingReview
+                  ? t("requests.modal.saving")
+                  : reviewing.action === "approve"
+                    ? t("requests.modal.confirmApprove")
+                    : t("requests.modal.confirmReject")}
               </button>
             </div>
           </form>

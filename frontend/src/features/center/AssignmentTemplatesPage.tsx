@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { BookMarked, CopyPlus, Search, Trash2, X } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import { centerApi, lmsApi, type AssignmentTemplateItem } from "../../api/endpoints";
@@ -7,6 +8,7 @@ import { useToast } from "../../components/ui/ToastContext";
 import type { AssignmentType, StudyGroup } from "../../types/lms";
 
 export const AssignmentTemplatesPage: React.FC = () => {
+  const { t } = useTranslation("center");
   const { user } = useAuth();
   const { notify } = useToast();
   const [templates, setTemplates] = useState<AssignmentTemplateItem[]>([]);
@@ -44,12 +46,12 @@ export const AssignmentTemplatesPage: React.FC = () => {
         due_at: dueAt ? new Date(dueAt).toISOString() : null,
         custom_title: customTitle.trim() || null,
       });
-      notify("Topshiriq tanlangan guruhga muvaffaqiyatli biriktirildi!", "success");
+      notify(t("templates.toasts.assigned"), "success");
       setAssigning(null);
       setCustomTitle("");
       setDueAt("");
     } catch (err) {
-      notify(getApiErrorMessage(err, "Biriktirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("templates.toasts.assignError")), "error");
     } finally {
       setSubmitting(false);
     }
@@ -58,20 +60,27 @@ export const AssignmentTemplatesPage: React.FC = () => {
   const handleDelete = async (id: string) => {
     try {
       await centerApi.deleteTemplate(id);
-      notify("Shablon o'chirildi.", "success");
+      notify(t("templates.toasts.deleted"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "O'chirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("templates.toasts.deleteError")), "error");
     }
   };
 
-  const visible = templates.filter((t) => {
+  const typeLabel = (assignmentType: string): string => {
+    if (assignmentType === "file_upload") return t("templates.filters.file_upload");
+    if (assignmentType === "python") return t("templates.filters.python");
+    if (assignmentType === "ielts") return t("templates.filters.ielts");
+    return assignmentType;
+  };
+
+  const visible = templates.filter((tpl) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
-      t.title.toLowerCase().includes(q) ||
-      (t.subject ?? "").toLowerCase().includes(q) ||
-      (t.instructions ?? "").toLowerCase().includes(q)
+      tpl.title.toLowerCase().includes(q) ||
+      (tpl.subject ?? "").toLowerCase().includes(q) ||
+      (tpl.instructions ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -80,22 +89,19 @@ export const AssignmentTemplatesPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <BookMarked className="w-6 h-6 text-indigo-600" />
-          Topshiriqlar bazasi (Qayta ishlatiladigan kutubxona)
+          {t("templates.title")}
         </h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Guruh ichidagi istalgan topshiriqni &quot;Bazaga saqlash&quot; tugmasi bilan bu yerga qo&apos;shing va
-          boshqa guruhlarga 1 bosishda biriktiring.
-        </p>
+        <p className="text-xs text-slate-500 mt-0.5">{t("templates.subtitle")}</p>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ["", "Barchasi"],
-              ["file_upload", "Fayl topshiriq"],
-              ["python", "Python"],
-              ["ielts", "IELTS"],
+              ["", t("templates.filters.all")],
+              ["file_upload", t("templates.filters.file_upload")],
+              ["python", t("templates.filters.python")],
+              ["ielts", t("templates.filters.ielts")],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -118,33 +124,42 @@ export const AssignmentTemplatesPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Nomi yoki fan bo'yicha qidirish..."
+            placeholder={t("templates.searchPlaceholder")}
             className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg"
           />
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {visible.map((t) => (
+        {visible.map((tpl) => (
           <div
-            key={t.id}
+            key={tpl.id}
             className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3"
           >
             <div className="space-y-1.5">
               <div className="flex items-start justify-between gap-2">
-                <div className="font-semibold text-sm text-slate-900">{t.title}</div>
+                <div className="font-semibold text-sm text-slate-900">{tpl.title}</div>
                 <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold uppercase shrink-0">
-                  {t.assignment_type}
+                  {typeLabel(tpl.assignment_type)}
                 </span>
               </div>
-              {t.instructions && (
-                <p className="text-xs text-slate-600 line-clamp-2">{t.instructions}</p>
+              {tpl.instructions && (
+                <p className="text-xs text-slate-600 line-clamp-2">{tpl.instructions}</p>
               )}
               <div className="text-[11px] text-slate-400 flex flex-wrap gap-2">
-                {t.subject && <span>Fan: {t.subject}</span>}
-                <span>Maks. ball: {t.max_score}</span>
-                <span>Usul: {t.grading_mode === "auto" ? "Avtomatik" : "Qo'lda"}</span>
-                {t.created_by_name && <span>Muallif: {t.created_by_name}</span>}
+                {tpl.subject && <span>{t("templates.subjectLabel", { subject: tpl.subject })}</span>}
+                <span>{t("templates.maxScoreLabel", { score: tpl.max_score })}</span>
+                <span>
+                  {t("templates.gradingModeLabel", {
+                    mode:
+                      tpl.grading_mode === "auto"
+                        ? t("templates.gradingAuto")
+                        : t("templates.gradingManual"),
+                  })}
+                </span>
+                {tpl.created_by_name && (
+                  <span>{t("templates.authorLabel", { author: tpl.created_by_name })}</span>
+                )}
               </div>
             </div>
 
@@ -152,19 +167,20 @@ export const AssignmentTemplatesPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setAssigning(t);
-                  setCustomTitle(t.title);
+                  setAssigning(tpl);
+                  setCustomTitle(tpl.title);
                 }}
                 className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <CopyPlus className="w-3.5 h-3.5" /> Guruhga biriktirish
+                <CopyPlus className="w-3.5 h-3.5" /> {t("templates.assignToGroupBtn")}
               </button>
-              {(user?.role === "super_admin" || t.created_by_id === user?.id) && (
+              {(user?.role === "super_admin" || tpl.created_by_id === user?.id) && (
                 <button
                   type="button"
-                  onClick={() => void handleDelete(t.id)}
+                  onClick={() => void handleDelete(tpl.id)}
                   className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                  title="O'chirish"
+                  title={t("templates.deleteTitle")}
+                  aria-label={t("templates.deleteTitle")}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -174,8 +190,7 @@ export const AssignmentTemplatesPage: React.FC = () => {
         ))}
         {visible.length === 0 && (
           <div className="md:col-span-2 bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-sm text-slate-400">
-            Bazaga hali topshiriq saqlanmagan. Guruh ichidagi &quot;Assignments&quot; bo&apos;limidan istalgan
-            topshiriqni saqlashingiz mumkin.
+            {t("templates.empty")}
           </div>
         )}
       </div>
@@ -187,24 +202,28 @@ export const AssignmentTemplatesPage: React.FC = () => {
             className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-slate-900">Topshiriqni guruhga biriktirish</h3>
+              <h3 className="font-semibold text-sm text-slate-900">{t("templates.modal.title")}</h3>
               <button
                 type="button"
                 onClick={() => setAssigning(null)}
+                title={t("templates.modal.close")}
+                aria-label={t("templates.modal.close")}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Guruh</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                {t("templates.modal.groupLabel")}
+              </label>
               <select
                 required
                 value={targetGroupId}
                 onChange={(e) => setTargetGroupId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
               >
-                <option value="">Guruhni tanlang...</option>
+                <option value="">{t("templates.modal.selectGroup")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} ({g.code})
@@ -213,7 +232,9 @@ export const AssignmentTemplatesPage: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Topshiriq nomi</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                {t("templates.modal.titleLabel")}
+              </label>
               <input
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
@@ -222,7 +243,7 @@ export const AssignmentTemplatesPage: React.FC = () => {
             </div>
             <div>
               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Topshirish muddati (ixtiyoriy)
+                {t("templates.modal.dueAtLabel")}
               </label>
               <input
                 type="datetime-local"
@@ -237,14 +258,14 @@ export const AssignmentTemplatesPage: React.FC = () => {
                 onClick={() => setAssigning(null)}
                 className="px-3.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer"
               >
-                Bekor qilish
+                {t("templates.modal.cancel")}
               </button>
               <button
                 type="submit"
                 disabled={submitting}
                 className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
               >
-                {submitting ? "Biriktirilmoqda..." : "Biriktirish"}
+                {submitting ? t("templates.modal.submitting") : t("templates.modal.submit")}
               </button>
             </div>
           </form>

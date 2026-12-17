@@ -1,4 +1,5 @@
 import React from "react";
+import i18n from "../../core/i18n";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -15,7 +16,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, message: error.message || "Unexpected application error" };
+    return { hasError: true, message: error.message || "" };
   }
 
   render() {
@@ -23,13 +24,15 @@ export class ErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
           <div className="bg-white border border-rose-200 rounded-2xl p-6 max-w-md text-center space-y-3 shadow-sm">
-            <h1 className="text-lg font-bold text-slate-900">Something went wrong</h1>
-            <p className="text-sm text-rose-600">{this.state.message}</p>
+            <h1 className="text-lg font-bold text-slate-900">{i18n.t("errors:boundary.title")}</h1>
+            <p className="text-sm text-rose-600">
+              {this.state.message || i18n.t("errors:boundary.unexpected")}
+            </p>
             <button
               onClick={() => window.location.reload()}
               className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg cursor-pointer"
             >
-              Reload Application
+              {i18n.t("errors:boundary.reload")}
             </button>
           </div>
         </div>

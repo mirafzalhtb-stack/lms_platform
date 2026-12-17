@@ -12,10 +12,13 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { getApiErrorMessage } from "../../api/client";
 import { authApi } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
+import { LanguageSwitcher } from "../../components/ui/LanguageSwitcher";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatDateTime } from "../../core/format";
 
 interface MfaSetupPageProps {
   /** When true, renders full-screen mandatory onboarding without AppShell (for admins without MFA). */
@@ -24,6 +27,7 @@ interface MfaSetupPageProps {
 
 export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }) => {
   const { user, loading, refreshProfile, logout } = useAuth();
+  const { t } = useTranslation(["auth", "common", "nav"]);
   const { notify } = useToast();
   const navigate = useNavigate();
 
@@ -45,7 +49,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-        Yuklanmoqda...
+        {t("common:loading")}
       </div>
     );
   }
@@ -61,7 +65,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
       setSetupData(res);
       setVerifyCode("");
     } catch (err) {
-      setError(getApiErrorMessage(err, "MFA sozlashni boshlab bo'lmadi."));
+      setError(getApiErrorMessage(err, t("auth:mfa.setupStartError")));
     } finally {
       setBusy(false);
     }
@@ -76,9 +80,9 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
       setBackupCodes(res.backup_codes);
       setSavedConfirmed(false);
       await refreshProfile();
-      notify("Ikki bosqichli tasdiqlash (MFA) muvaffaqiyatli yoqildi!", "success");
+      notify(t("auth:mfa.enabledToast"), "success");
     } catch (err) {
-      setError(getApiErrorMessage(err, "Tasdiqlash kodi noto'g'ri."));
+      setError(getApiErrorMessage(err, t("auth:login.invalidMfaCode")));
     } finally {
       setBusy(false);
     }
@@ -95,9 +99,9 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
       setSetupData(null);
       setBackupCodes(null);
       await refreshProfile();
-      notify("Ikki bosqichli tasdiqlash (MFA) o'chirildi.", "success");
+      notify(t("auth:mfa.disabledToast"), "success");
     } catch (err) {
-      setError(getApiErrorMessage(err, "MFA ni o'chirishda xatolik yuz berdi."));
+      setError(getApiErrorMessage(err, t("auth:mfa.disableError")));
     } finally {
       setBusy(false);
     }
@@ -106,19 +110,19 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
   const handleCopyKey = async () => {
     if (!setupData) return;
     await navigator.clipboard.writeText(setupData.manual_key);
-    notify("Maxfiy kalit nusxalandi.", "success");
+    notify(t("auth:mfa.keyCopied"), "success");
   };
 
   const handleDownloadCodes = () => {
     if (!backupCodes) return;
     const text = [
-      "LMS Platform — Bir martalik MFA zaxira kodlari (Backup Codes)",
-      `Foydalanuvchi: ${user.full_name} (${user.email})`,
-      `Sana: ${new Date().toISOString()}`,
+      t("auth:mfa.downloadHeader"),
+      t("auth:mfa.downloadUser", { name: user.full_name, email: user.email }),
+      t("auth:mfa.downloadDate", { date: formatDateTime(new Date()) }),
       "",
       ...backupCodes.map((c, i) => `${i + 1}. ${c}`),
       "",
-      "MUHIM: Har bir kod faqat bir marta ishlaydi. Ularni xavfsiz joyda saqlang!",
+      t("auth:mfa.downloadWarning"),
     ].join("\n");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -141,6 +145,12 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
 
   const card = (
     <div className="w-full max-w-xl bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8 space-y-5">
+      {standalone && (
+        <div className="flex justify-end">
+          <LanguageSwitcher />
+        </div>
+      )}
+
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
@@ -148,10 +158,10 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              Ikki bosqichli tasdiqlash (MFA / TOTP)
+              {t("auth:mfa.title")}
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Google Authenticator yoki Microsoft Authenticator orqali hisobingizni himoyalang.
+              {t("auth:mfa.subtitle")}
             </p>
           </div>
         </div>
@@ -160,7 +170,8 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
             type="button"
             onClick={() => void logout()}
             className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-            title="Chiqish"
+            title={t("nav:logout")}
+            aria-label={t("nav:logout")}
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -171,8 +182,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
         <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
           <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div>
-            <b>Majburiy xavfsizlik talabi:</b> Admin va Super Admin hisoblari uchun ikki bosqichli
-            tasdiqlashni (MFA) yoqish shart. Sozlash tugaguncha boshqa sahifalar yopiq turadi.
+            <b>{t("auth:mfa.mandatoryLabel")}</b> {t("auth:mfa.mandatoryDesc")}
           </div>
         </div>
       )}
@@ -189,12 +199,9 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 space-y-1">
             <div className="font-bold flex items-center gap-1.5 text-sm">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              MFA muvaffaqiyatli yoqildi!
+              {t("auth:mfa.enabledBannerTitle")}
             </div>
-            <p>
-              Quyidagi <b>10 ta bir martalik zaxira kod</b> faqat <b>bir marta</b> ko&apos;rsatiladi.
-              Telefoningizni yo&apos;qotsangiz, aynan shu kodlar bilan kirishingiz mumkin.
-            </p>
+            <p>{t("auth:mfa.backupCodesNotice")}</p>
           </div>
 
           <div className="grid grid-cols-2 gap-2 p-4 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm text-center">
@@ -214,14 +221,14 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
               onClick={handleDownloadCodes}
               className="flex-1 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" /> Yuklab olish (.txt)
+              <Download className="w-3.5 h-3.5" /> {t("auth:mfa.downloadTxt")}
             </button>
             <button
               type="button"
               onClick={() => window.print()}
               className="flex-1 py-2 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" /> Chop etish
+              <Printer className="w-3.5 h-3.5" /> {t("auth:mfa.print")}
             </button>
           </div>
 
@@ -233,7 +240,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
               className="mt-0.5 rounded border-slate-300 text-indigo-600"
             />
             <span>
-              <b>Men zaxira kodlarni xavfsiz joyga saqladim</b> (ular qayta ko&apos;rsatilmasligini tushunaman).
+              <b>{t("auth:mfa.confirmSavedBold")}</b> {t("auth:mfa.confirmSavedRest")}
             </span>
           </label>
 
@@ -243,7 +250,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
             onClick={handleFinishAfterBackupCodes}
             className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg text-sm font-semibold cursor-pointer"
           >
-            Davom etish
+            {t("auth:mfa.continue")}
           </button>
         </div>
       ) : user.mfa_enabled ? (
@@ -252,26 +259,27 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 flex items-center gap-3 text-sm text-emerald-900">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div>
-              <div className="font-bold">MFA faol holatda</div>
+              <div className="font-bold">{t("auth:mfa.activeTitle")}</div>
               <div className="text-xs text-emerald-800 mt-0.5">
-                Hisobingiz TOTP authenticator ilovasi bilan himoyalangan.
+                {t("auth:mfa.activeDesc")}
               </div>
             </div>
           </div>
 
           {user.mfa_required ? (
             <p className="text-xs text-slate-500">
-              Admin va Super Admin hisoblari uchun MFA majburiy. Telefoningizni almashtirish kerak
-              bo&apos;lsa, boshqa Super Admin orqali MFA ni tiklating.
+              {t("auth:mfa.mandatoryResetHint")}
             </p>
           ) : (
             <form onSubmit={handleDisable} className="space-y-3 pt-2 border-t border-slate-200">
-              <h2 className="text-sm font-bold text-slate-900">MFA ni o&apos;chirish</h2>
+              <h2 className="text-sm font-bold text-slate-900">{t("auth:mfa.disableTitle")}</h2>
               <p className="text-xs text-slate-500">
-                O&apos;chirish uchun joriy parolingiz va Authenticator ilovasidagi 6 xonali kodni kiriting.
+                {t("auth:mfa.disableDesc")}
               </p>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Joriy parol</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {t("auth:changePassword.currentPassword")}
+                </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                   <input
@@ -286,7 +294,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Joriy 6 xonali MFA kodi
+                  {t("auth:mfa.currentCodeLabel")}
                 </label>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -307,7 +315,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
                 disabled={busy}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold cursor-pointer"
               >
-                {busy ? "O'chirilmoqda..." : "MFA ni o'chirish"}
+                {busy ? t("auth:mfa.disabling") : t("auth:mfa.disableButton")}
               </button>
             </form>
           )}
@@ -317,12 +325,12 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
         <div className="space-y-4">
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
             <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-              <Smartphone className="w-4 h-4 text-indigo-600" /> Qanday ulanadi?
+              <Smartphone className="w-4 h-4 text-indigo-600" /> {t("auth:mfa.howToConnect")}
             </div>
             <ol className="list-decimal list-inside space-y-1">
-              <li>Telefoningizga <b>Google Authenticator</b> yoki <b>Microsoft Authenticator</b> o&apos;rnating.</li>
-              <li>Quyidagi tugmani bosib QR kodni skanerlang (yoki kalitni qo&apos;lda kiriting).</li>
-              <li>Ilovada chiqqan 6 xonali kodni kiritib tasdiqlang va 10 ta zaxira kodni saqlang.</li>
+              <li>{t("auth:mfa.step1")}</li>
+              <li>{t("auth:mfa.step2")}</li>
+              <li>{t("auth:mfa.step3")}</li>
             </ol>
           </div>
 
@@ -332,7 +340,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
             onClick={() => void startSetup()}
             className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold cursor-pointer"
           >
-            {busy ? "QR kod yaratilmoqda..." : "MFA sozlashni boshlash"}
+            {busy ? t("auth:mfa.generatingQr") : t("auth:mfa.startSetup")}
           </button>
         </div>
       ) : (
@@ -341,12 +349,12 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
           <div className="flex flex-col items-center p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
             <img
               src={setupData.qr_data_url}
-              alt="MFA QR code"
+              alt={t("auth:mfa.qrAlt")}
               className="w-48 h-48 rounded-lg border border-slate-200 bg-white p-2"
             />
             <div className="w-full">
               <div className="text-[11px] text-slate-500 mb-1 text-center">
-                QR skaner ishlamasa, kalitni qo&apos;lda kiriting:
+                {t("auth:mfa.manualKeyHint")}
               </div>
               <div className="flex items-center gap-2 bg-white border border-slate-300 rounded-lg px-3 py-2">
                 <code className="flex-1 text-xs font-mono text-slate-800 break-all select-all">
@@ -356,7 +364,8 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
                   type="button"
                   onClick={() => void handleCopyKey()}
                   className="p-1.5 rounded text-slate-500 hover:text-indigo-600 hover:bg-slate-100 cursor-pointer"
-                  title="Nusxalash"
+                  title={t("common:copy")}
+                  aria-label={t("common:copy")}
                 >
                   <Copy className="w-4 h-4" />
                 </button>
@@ -366,7 +375,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
-              Authenticator ilovasidagi 6 xonali kod
+              {t("auth:mfa.verifyCodeLabel")}
             </label>
             <input
               type="text"
@@ -386,7 +395,7 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
             disabled={busy || verifyCode.length !== 6}
             className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold cursor-pointer"
           >
-            {busy ? "Tekshirilmoqda..." : "Tasdiqlash va MFA ni yoqish"}
+            {busy ? t("auth:login.verifying") : t("auth:mfa.verifyAndEnable")}
           </button>
         </form>
       )}

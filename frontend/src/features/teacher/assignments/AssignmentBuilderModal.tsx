@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import Editor from "@monaco-editor/react";
 import { Plus, Trash2, X } from "lucide-react";
 import { getApiErrorMessage } from "../../../api/client";
@@ -30,15 +31,15 @@ interface DraftIeltsQuestion {
   points: number;
 }
 
-const IELTS_TYPES: Array<{ value: IeltsQuestionType; label: string }> = [
-  { value: "multiple_choice", label: "Multiple Choice" },
-  { value: "true_false_not_given", label: "True / False / Not Given" },
-  { value: "yes_no_not_given", label: "Yes / No / Not Given" },
-  { value: "matching_headings", label: "Matching Headings" },
-  { value: "gap_fill", label: "Gap Fill" },
-  { value: "summary_completion", label: "Summary Completion" },
-  { value: "writing_task_1", label: "Writing Task 1 (Text only)" },
-  { value: "writing_task_2", label: "Writing Task 2 (Essay)" },
+const IELTS_TYPE_VALUES: IeltsQuestionType[] = [
+  "multiple_choice",
+  "true_false_not_given",
+  "yes_no_not_given",
+  "matching_headings",
+  "gap_fill",
+  "summary_completion",
+  "writing_task_1",
+  "writing_task_2",
 ];
 
 export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
@@ -49,6 +50,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
   onClose,
   onSaved,
 }) => {
+  const { t } = useTranslation("assignments");
   const { notify } = useToast();
   const isEditing = Boolean(editingAssignmentId);
 
@@ -66,18 +68,24 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
   const [starterCode, setStarterCode] = useState(
     "# Write your Python solution here\ndef solve():\n    pass\n\nsolve()\n"
   );
-  const [testCases, setTestCases] = useState([
-    { id: "tc-1", name: "Sample Test 1", stdin: "", expected_stdout: "", is_hidden: false },
+  const [testCases, setTestCases] = useState(() => [
+    {
+      id: "tc-1",
+      name: t("builder.python.sampleTestName"),
+      stdin: "",
+      expected_stdout: "",
+      is_hidden: false,
+    },
   ]);
 
   // IELTS task state
-  const [sectionTitle, setSectionTitle] = useState("Section 1");
+  const [sectionTitle, setSectionTitle] = useState(() => t("builder.ielts.defaultSectionTitle"));
   const [passageText, setPassageText] = useState("");
-  const [ieltsQuestions, setIeltsQuestions] = useState<DraftIeltsQuestion[]>([
+  const [ieltsQuestions, setIeltsQuestions] = useState<DraftIeltsQuestion[]>(() => [
     {
       question_type: "true_false_not_given",
       prompt: "",
-      choicesText: "A: Option 1\nB: Option 2\nC: Option 3",
+      choicesText: t("builder.ielts.defaultOption1"),
       correctAnswer: "TRUE",
       minWords: 150,
       points: 1,
@@ -134,7 +142,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
           setTestCases(
             detail.python_config.test_cases.map((tc, i) => ({
               id: tc.id || `tc-${i + 1}`,
-              name: tc.name || `Test ${i + 1}`,
+              name: tc.name || t("builder.python.testNameDefault", { num: i + 1 }),
               stdin: tc.stdin ?? "",
               expected_stdout: tc.expected_stdout ?? "",
               is_hidden: Boolean(tc.is_hidden),
@@ -251,7 +259,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
       ];
     } else if (assignmentType === "quiz") {
       if (quizSelectionMode === "fixed" && selectedQuestionIds.length === 0) {
-        notify("Kamida 1 ta savol tanlang yoki 'Random' rejimini ishlating.", "error");
+        notify(t("builder.toast.selectAtLeastOneQuestion"), "error");
         return;
       }
       payload.settings_json = {
@@ -276,15 +284,15 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
     try {
       if (editingAssignmentId) {
         await lmsApi.updateAssignment(editingAssignmentId, payload);
-        notify("Vazifa muvaffaqiyatli yangilandi.", "success");
+        notify(t("builder.toast.updated"), "success");
       } else {
         await lmsApi.createAssignment(groupId, payload);
-        notify("Yangi vazifa nashr qilindi.", "success");
+        notify(t("builder.toast.created"), "success");
       }
       onSaved();
       onClose();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Vazifani saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("builder.toast.saveError")), "error");
     }
   };
 
@@ -293,15 +301,21 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
       <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="font-semibold text-slate-900">
-            {isEditing ? "Vazifani tahrirlash (Edit Assignment)" : "Create Dynamic Assignment"}
+            {isEditing ? t("builder.editTitle") : t("builder.createTitle")}
           </h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            title={t("builder.closeTitle")}
+            aria-label={t("builder.closeTitle")}
+            className="text-slate-400 hover:text-slate-700 cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {loadingExisting ? (
-          <div className="p-10 text-center text-sm text-slate-500">Vazifa yuklanmoqda...</div>
+          <div className="p-10 text-center text-sm text-slate-500">{t("builder.loading")}</div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
             {!isEditing && (
@@ -315,7 +329,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       : "bg-white text-slate-700 border-slate-300"
                   }`}
                 >
-                  File Upload Task
+                  {t("builder.types.fileUpload")}
                 </button>
                 <button
                   type="button"
@@ -326,7 +340,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       : "bg-white text-slate-700 border-slate-300"
                   }`}
                 >
-                  Test / Quiz (Server-Graded)
+                  {t("builder.types.quiz")}
                 </button>
                 {features.python_compiler_enabled && (
                   <button
@@ -338,7 +352,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         : "bg-white text-slate-700 border-slate-300"
                     }`}
                   >
-                    Python Coding Task
+                    {t("builder.types.python")}
                   </button>
                 )}
                 {features.ielts_module_enabled && (
@@ -351,7 +365,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         : "bg-white text-slate-700 border-slate-300"
                     }`}
                   >
-                    IELTS Task (No Audio/Speaking)
+                    {t("builder.types.ielts")}
                   </button>
                 )}
               </div>
@@ -360,7 +374,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 required
-                placeholder="Assignment title"
+                placeholder={t("builder.fields.titlePlaceholder")}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="sm:col-span-2 px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -371,13 +385,13 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                 value={maxScore}
                 onChange={(e) => setMaxScore(Number(e.target.value))}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                placeholder="Max Score"
+                placeholder={t("builder.fields.maxScorePlaceholder")}
               />
             </div>
 
             <textarea
               rows={2}
-              placeholder="Instructions / problem description..."
+              placeholder={t("builder.fields.instructionsPlaceholder")}
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -386,7 +400,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  Topshirish muddati (ixtiyoriy)
+                  {t("builder.fields.dueAtLabel")}
                 </label>
                 <input
                   type="datetime-local"
@@ -397,14 +411,14 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  Darsga bog&apos;lash (dars &quot;O&apos;tildi&quot; bo&apos;lganda ochiladi)
+                  {t("builder.fields.lessonLabel")}
                 </label>
                 <select
                   value={lessonId}
                   onChange={(e) => setLessonId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                 >
-                  <option value="">Umumiy vazifa (doim ochiq)</option>
+                  <option value="">{t("builder.fields.generalAssignmentOption")}</option>
                   {lessons
                     .filter((l) => l.level_status !== "future_level")
                     .map((l) => (
@@ -420,7 +434,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
             {/* 2 Grading Modes Selector */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
               <div className="text-xs font-semibold text-slate-800">
-                Baholash usuli (2 xil usuldan birini tanlang):
+                {t("builder.grading.title")}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
@@ -433,10 +447,10 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                   }`}
                 >
                   <div className="text-xs font-semibold text-slate-900">
-                    1. Yuklagan ishiga qarab baholash (Qo&apos;lda)
+                    {t("builder.grading.manualTitle")}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    Ustoz talabaning fayli, kodi yoki javobini tekshirib ball qo&apos;yadi.
+                    {t("builder.grading.manualDesc")}
                   </div>
                 </button>
                 <button
@@ -452,18 +466,20 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                   }`}
                 >
                   <div className="text-xs font-semibold text-slate-900">
-                    2. Avtomatik baholash
+                    {t("builder.grading.autoTitle")}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
                     {assignmentType === "ielts"
-                      ? "Test javoblariga qarab ball avtomatik hisoblanadi."
-                      : "Vazifa yuklanganda belgilangan ball avtomatik qo'yiladi (keyin tahrirlash mumkin)."}
+                      ? t("builder.grading.autoDescIelts")
+                      : t("builder.grading.autoDescOther")}
                   </div>
                 </button>
               </div>
               {gradingMode === "auto" && assignmentType !== "ielts" && (
                 <div className="flex items-center gap-2 pt-1">
-                  <label className="text-xs text-slate-600">Avtomatik beriladigan ball:</label>
+                  <label className="text-xs text-slate-600">
+                    {t("builder.grading.autoScoreLabel")}
+                  </label>
                   <input
                     type="number"
                     min={0}
@@ -473,14 +489,18 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     onChange={(e) => setAutoGradeScore(Number(e.target.value))}
                     className="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs bg-white"
                   />
-                  <span className="text-[11px] text-slate-400">/ {maxScore} max</span>
+                  <span className="text-[11px] text-slate-400">
+                    {t("builder.grading.maxSuffix", { max: maxScore })}
+                  </span>
                 </div>
               )}
             </div>
 
             {assignmentType === "python" && (
               <div className="space-y-3 border-t border-slate-200 pt-4">
-                <div className="text-xs font-semibold text-slate-700">Starter Code (Monaco Editor)</div>
+                <div className="text-xs font-semibold text-slate-700">
+                  {t("builder.python.starterCode")}
+                </div>
                 <div className="h-44 border border-slate-300 rounded-lg overflow-hidden">
                   <Editor
                     height="100%"
@@ -492,7 +512,9 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">Optional Test Cases</span>
+                  <span className="text-xs font-semibold text-slate-700">
+                    {t("builder.python.testCasesTitle")}
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -500,7 +522,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         ...prev,
                         {
                           id: `tc-${prev.length + 1}`,
-                          name: `Test ${prev.length + 1}`,
+                          name: t("builder.python.testNameDefault", { num: prev.length + 1 }),
                           stdin: "",
                           expected_stdout: "",
                           is_hidden: false,
@@ -509,14 +531,14 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     }
                     className="text-xs text-indigo-600 inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Test Case
+                    <Plus className="w-3.5 h-3.5" /> {t("builder.python.addTestCase")}
                   </button>
                 </div>
 
                 {testCases.map((tc, idx) => (
                   <div key={tc.id} className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 bg-slate-50 rounded-lg">
                     <input
-                      placeholder="Test name"
+                      placeholder={t("builder.python.testNamePlaceholder")}
                       value={tc.name}
                       onChange={(e) =>
                         setTestCases((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
@@ -524,7 +546,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
                     />
                     <input
-                      placeholder="stdin (optional)"
+                      placeholder={t("builder.python.stdinPlaceholder")}
                       value={tc.stdin}
                       onChange={(e) =>
                         setTestCases((prev) => prev.map((x, i) => (i === idx ? { ...x, stdin: e.target.value } : x)))
@@ -533,7 +555,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     />
                     <div className="flex gap-1">
                       <input
-                        placeholder="Expected stdout"
+                        placeholder={t("builder.python.expectedStdoutPlaceholder")}
                         value={tc.expected_stdout}
                         onChange={(e) =>
                           setTestCases((prev) =>
@@ -545,6 +567,8 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setTestCases((prev) => prev.filter((_, i) => i !== idx))}
+                        title={t("builder.python.removeTestTitle")}
+                        aria-label={t("builder.python.removeTestTitle")}
                         className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -558,21 +582,23 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
             {assignmentType === "ielts" && (
               <div className="space-y-3 border-t border-slate-200 pt-4">
                 <input
-                  placeholder="Section title (e.g. Reading Passage 1 / Writing Task 2)"
+                  placeholder={t("builder.ielts.sectionTitlePlaceholder")}
                   value={sectionTitle}
                   onChange={(e) => setSectionTitle(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
                 <textarea
                   rows={3}
-                  placeholder="Optional reading passage or task context..."
+                  placeholder={t("builder.ielts.passagePlaceholder")}
                   value={passageText}
                   onChange={(e) => setPassageText(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
 
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">IELTS Questions</span>
+                  <span className="text-xs font-semibold text-slate-700">
+                    {t("builder.ielts.questionsTitle")}
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -581,7 +607,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         {
                           question_type: "multiple_choice",
                           prompt: "",
-                          choicesText: "A: Option 1\nB: Option 2",
+                          choicesText: t("builder.ielts.defaultOptionShort"),
                           correctAnswer: "",
                           minWords: 250,
                           points: 1,
@@ -590,7 +616,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     }
                     className="text-xs text-indigo-600 inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Question
+                    <Plus className="w-3.5 h-3.5" /> {t("builder.ielts.addQuestion")}
                   </button>
                 </div>
 
@@ -608,15 +634,17 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         }
                         className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
                       >
-                        {IELTS_TYPES.map((t) => (
-                          <option key={t.value} value={t.value}>
-                            {t.label}
+                        {IELTS_TYPE_VALUES.map((typeVal) => (
+                          <option key={typeVal} value={typeVal}>
+                            {t(`builder.ieltsTypes.${typeVal}`)}
                           </option>
                         ))}
                       </select>
                       <button
                         type="button"
                         onClick={() => setIeltsQuestions((prev) => prev.filter((_, i) => i !== idx))}
+                        title={t("builder.ielts.removeQuestionTitle")}
+                        aria-label={t("builder.ielts.removeQuestionTitle")}
                         className="text-slate-400 hover:text-rose-600 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -626,7 +654,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     <textarea
                       rows={2}
                       required
-                      placeholder="Question prompt..."
+                      placeholder={t("builder.ielts.promptPlaceholder")}
                       value={q.prompt}
                       onChange={(e) =>
                         setIeltsQuestions((prev) =>
@@ -639,7 +667,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     {(q.question_type === "multiple_choice" || q.question_type === "matching_headings") && (
                       <textarea
                         rows={2}
-                        placeholder="Options (one per line, e.g. A: First choice)"
+                        placeholder={t("builder.ielts.optionsPlaceholder")}
                         value={q.choicesText}
                         onChange={(e) =>
                           setIeltsQuestions((prev) =>
@@ -652,7 +680,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
 
                     {q.question_type !== "writing_task_1" && q.question_type !== "writing_task_2" ? (
                       <input
-                        placeholder="Expected answer key (optional auto-check, e.g. TRUE or A)"
+                        placeholder={t("builder.ielts.answerKeyPlaceholder")}
                         value={q.correctAnswer}
                         onChange={(e) =>
                           setIeltsQuestions((prev) =>
@@ -664,7 +692,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     ) : (
                       <input
                         type="number"
-                        placeholder="Minimum word count (e.g. 150 or 250)"
+                        placeholder={t("builder.ielts.minWordsPlaceholder")}
                         value={q.minWords}
                         onChange={(e) =>
                           setIeltsQuestions((prev) =>
@@ -682,12 +710,14 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
             {assignmentType === "quiz" && (
               <div className="space-y-4 p-4 rounded-xl bg-purple-50/50 border border-purple-200">
                 <div className="text-xs font-semibold text-purple-900">
-                  Test (Quiz) sozlamalari — server tomonidan baholanadi
+                  {t("builder.quiz.title")}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
-                    <label className="block text-slate-600 mb-1">Vaqt (daqiqa, bo'sh=cheksiz)</label>
+                    <label className="block text-slate-600 mb-1">
+                      {t("builder.quiz.timeLimit")}
+                    </label>
                     <input
                       type="number"
                       min={1}
@@ -698,7 +728,9 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 mb-1">Maks. urinishlar</label>
+                    <label className="block text-slate-600 mb-1">
+                      {t("builder.quiz.maxAttempts")}
+                    </label>
                     <input
                       type="number"
                       min={1}
@@ -709,7 +741,9 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 mb-1">O'tish bali (%)</label>
+                    <label className="block text-slate-600 mb-1">
+                      {t("builder.quiz.passScore")}
+                    </label>
                     <input
                       type="number"
                       min={0}
@@ -720,7 +754,9 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 mb-1">Javoblarni ko'rsatish</label>
+                    <label className="block text-slate-600 mb-1">
+                      {t("builder.quiz.showAnswers")}
+                    </label>
                     <select
                       value={showCorrectAnswers}
                       onChange={(e) =>
@@ -730,9 +766,9 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       }
                       className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                     >
-                      <option value="after_submit">Topshirgandan so'ng</option>
-                      <option value="after_due_date">Muddat (due date) tugagach</option>
-                      <option value="never">Hech qachon</option>
+                      <option value="after_submit">{t("builder.quiz.showAfterSubmit")}</option>
+                      <option value="after_due_date">{t("builder.quiz.showAfterDueDate")}</option>
+                      <option value="never">{t("builder.quiz.showNever")}</option>
                     </select>
                   </div>
                 </div>
@@ -744,7 +780,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       checked={shuffleQuestions}
                       onChange={(e) => setShuffleQuestions(e.target.checked)}
                     />
-                    Savollarni aralashtirish
+                    {t("builder.quiz.shuffleQuestions")}
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -752,7 +788,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       checked={shuffleOptions}
                       onChange={(e) => setShuffleOptions(e.target.checked)}
                     />
-                    Variantlarni aralashtirish
+                    {t("builder.quiz.shuffleOptions")}
                   </label>
                 </div>
 
@@ -766,7 +802,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         : "bg-white text-slate-700 border-slate-300"
                     }`}
                   >
-                    Aniq savollar ro'yxati ({selectedQuestionIds.length} tanlangan)
+                    {t("builder.quiz.fixedSelection", { count: selectedQuestionIds.length })}
                   </button>
                   <button
                     type="button"
@@ -777,7 +813,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                         : "bg-white text-slate-700 border-slate-300"
                     }`}
                   >
-                    Bankdan tasodifiy N ta
+                    {t("builder.quiz.randomSelection")}
                   </button>
                 </div>
 
@@ -785,7 +821,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                   <div className="space-y-2">
                     <input
                       type="text"
-                      placeholder="Savollar bankidan qidirish..."
+                      placeholder={t("builder.quiz.searchBankPlaceholder")}
                       value={bankSearch}
                       onChange={(e) => setBankSearch(e.target.value)}
                       className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
@@ -793,7 +829,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                     <div className="max-h-52 overflow-y-auto bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
                       {bankQuestions.length === 0 ? (
                         <div className="p-4 text-xs text-slate-400 text-center">
-                          Savollar banki bo'sh. Avval &quot;Savollar banki&quot; bo'limida savol qo'shing.
+                          {t("builder.quiz.emptyBank")}
                         </div>
                       ) : (
                         bankQuestions
@@ -825,8 +861,15 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                                   <div className="text-slate-800 font-medium line-clamp-2">{q.text}</div>
                                   <div className="text-[10px] text-slate-400">
                                     {q.subject}
-                                    {q.topic ? ` • ${q.topic}` : ""} • {q.difficulty} • {q.question_type} •{" "}
-                                    {q.points} ball
+                                    {q.topic ? ` • ${q.topic}` : ""} •{" "}
+                                    {t(`builder.quiz.difficulty.${q.difficulty}`, {
+                                      defaultValue: q.difficulty,
+                                    })}{" "}
+                                    •{" "}
+                                    {t(`builder.quiz.questionTypes.${q.question_type}`, {
+                                      defaultValue: q.question_type,
+                                    })}{" "}
+                                    • {t("builder.quiz.pointsLabel", { points: q.points })}
                                   </div>
                                 </div>
                               </label>
@@ -838,7 +881,9 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <label className="block text-slate-600 mb-1">Savollar soni (N)</label>
+                      <label className="block text-slate-600 mb-1">
+                        {t("builder.quiz.randomCount")}
+                      </label>
                       <input
                         type="number"
                         min={1}
@@ -849,34 +894,40 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-600 mb-1">Fan (ixtiyoriy)</label>
+                      <label className="block text-slate-600 mb-1">
+                        {t("builder.quiz.filterSubject")}
+                      </label>
                       <input
                         value={filterSubject}
                         onChange={(e) => setFilterSubject(e.target.value)}
-                        placeholder="Python"
+                        placeholder={t("builder.quiz.filterSubjectPlaceholder")}
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-600 mb-1">Mavzu (ixtiyoriy)</label>
+                      <label className="block text-slate-600 mb-1">
+                        {t("builder.quiz.filterTopic")}
+                      </label>
                       <input
                         value={filterTopic}
                         onChange={(e) => setFilterTopic(e.target.value)}
-                        placeholder="Loops"
+                        placeholder={t("builder.quiz.filterTopicPlaceholder")}
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-600 mb-1">Qiyinlik</label>
+                      <label className="block text-slate-600 mb-1">
+                        {t("builder.quiz.filterDifficulty")}
+                      </label>
                       <select
                         value={filterDifficulty}
                         onChange={(e) => setFilterDifficulty(e.target.value as "" | QuizDifficulty)}
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                       >
-                        <option value="">Barchasi</option>
-                        <option value="easy">Oson</option>
-                        <option value="medium">O'rtacha</option>
-                        <option value="hard">Qiyin</option>
+                        <option value="">{t("builder.quiz.allDifficulties")}</option>
+                        <option value="easy">{t("builder.quiz.difficulty.easy")}</option>
+                        <option value="medium">{t("builder.quiz.difficulty.medium")}</option>
+                        <option value="hard">{t("builder.quiz.difficulty.hard")}</option>
                       </select>
                     </div>
                   </div>
@@ -890,13 +941,13 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                 onClick={onClose}
                 className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 cursor-pointer"
               >
-                Cancel
+                {t("builder.actions.cancel")}
               </button>
               <button
                 type="submit"
                 className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium cursor-pointer"
               >
-                {isEditing ? "Save Changes" : "Publish Assignment"}
+                {isEditing ? t("builder.actions.saveChanges") : t("builder.actions.publish")}
               </button>
             </div>
           </form>

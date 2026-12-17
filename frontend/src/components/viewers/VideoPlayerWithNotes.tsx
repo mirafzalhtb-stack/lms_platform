@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Circle, Clock, MessageSquarePlus, Trash2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { lmsApi } from "../../api/endpoints";
 import type { LessonMaterial, VideoReminderQuestion } from "../../types/lms";
 
@@ -8,8 +9,8 @@ interface VideoPlayerWithNotesProps {
   canCreateQuestions: boolean;
 }
 
-function formatTimestamp(seconds: number | null): string {
-  if (seconds === null || Number.isNaN(seconds)) return "General";
+function formatTimestamp(seconds: number | null, generalLabel: string): string {
+  if (seconds === null || Number.isNaN(seconds)) return generalLabel;
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
@@ -29,6 +30,7 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
   material,
   canCreateQuestions,
 }) => {
+  const { t } = useTranslation("viewers");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [signedVideoUrl, setSignedVideoUrl] = useState<string | null>(null);
   const [questions, setQuestions] = useState<VideoReminderQuestion[]>([]);
@@ -64,7 +66,9 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
 
   const captureCurrentVideoTime = () => {
     if (videoRef.current) {
-      setTimestampInput(formatTimestamp(Math.floor(videoRef.current.currentTime)));
+      setTimestampInput(
+        formatTimestamp(Math.floor(videoRef.current.currentTime), t("video.generalTimestamp"))
+      );
     }
   };
 
@@ -120,7 +124,7 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
         ) : signedVideoUrl ? (
           <video ref={videoRef} controls className="w-full h-full" src={signedVideoUrl} />
         ) : (
-          <div className="text-xs text-slate-400">Loading authenticated video stream...</div>
+          <div className="text-xs text-slate-400">{t("video.loadingStream")}</div>
         )}
       </div>
 
@@ -129,8 +133,8 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <MessageSquarePlus className="w-4 h-4 text-indigo-600" />
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Video Reminder Questions</h3>
-              <p className="text-xs text-slate-500">Save questions to ask your teacher in class</p>
+              <h3 className="text-sm font-semibold text-slate-900">{t("video.questionsTitle")}</h3>
+              <p className="text-xs text-slate-500">{t("video.questionsSubtitle")}</p>
             </div>
           </div>
 
@@ -142,7 +146,7 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
                   type="text"
                   value={timestampInput}
                   onChange={(e) => setTimestampInput(e.target.value)}
-                  placeholder="Timestamp e.g. 06:15"
+                  placeholder={t("video.timestampPlaceholder")}
                   className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
@@ -152,7 +156,7 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
                   onClick={captureCurrentVideoTime}
                   className="px-2.5 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-700 cursor-pointer"
                 >
-                  Stamp Now
+                  {t("video.stampNow")}
                 </button>
               )}
             </div>
@@ -161,21 +165,21 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
               rows={2}
               value={questionText}
               onChange={(e) => setQuestionText(e.target.value)}
-              placeholder="Write your question about this part of the video..."
+              placeholder={t("video.questionPlaceholder")}
               className="w-full p-2.5 text-xs border border-slate-300 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
               type="submit"
               className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg cursor-pointer"
             >
-              Save Reminder Question
+              {t("video.saveQuestion")}
             </button>
           </form>
 
           <div className="mt-4 flex-1 overflow-y-auto space-y-2 pr-1">
             {questions.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-6">
-                No saved questions yet. Add one while watching!
+                {t("video.noQuestions")}
               </p>
             ) : (
               questions.map((q) => (
@@ -194,14 +198,15 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
                       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-mono text-[11px] cursor-pointer"
                     >
                       <Clock className="w-3 h-3" />
-                      {formatTimestamp(q.timestamp_seconds)}
+                      {formatTimestamp(q.timestamp_seconds, t("video.generalTimestamp"))}
                     </button>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => void toggleResolved(q)}
                         className="text-slate-400 hover:text-emerald-600 cursor-pointer"
-                        title={q.is_resolved ? "Mark unresolved" : "Mark asked in class"}
+                        title={q.is_resolved ? t("video.markUnresolved") : t("video.markResolved")}
+                        aria-label={q.is_resolved ? t("video.markUnresolved") : t("video.markResolved")}
                       >
                         {q.is_resolved ? (
                           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -213,7 +218,8 @@ export const VideoPlayerWithNotes: React.FC<VideoPlayerWithNotesProps> = ({
                         type="button"
                         onClick={() => void handleDeleteQuestion(q.id)}
                         className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                        title="Delete question"
+                        title={t("video.deleteQuestion")}
+                        aria-label={t("video.deleteQuestion")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

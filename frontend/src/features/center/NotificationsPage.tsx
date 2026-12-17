@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Bell, CheckCheck, Megaphone, Send, Trash2 } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import { centerApi, lmsApi, type AnnouncementItem } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatDateTime } from "../../core/format";
 import type { StudyGroup } from "../../types/lms";
 
 export const NotificationsPage: React.FC = () => {
+  const { t } = useTranslation("center");
   const { user } = useAuth();
   const { notify } = useToast();
   const isAdmin = user?.role === "super_admin" || user?.role === "admin";
@@ -56,10 +59,10 @@ export const NotificationsPage: React.FC = () => {
       });
       setTitle("");
       setBody("");
-      notify("Bildirishnoma yuborildi!", "success");
+      notify(t("notifications.toasts.posted"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "E'lon yuborib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("notifications.toasts.postError")), "error");
     } finally {
       setPosting(false);
     }
@@ -72,17 +75,17 @@ export const NotificationsPage: React.FC = () => {
 
   const handleMarkAllRead = async () => {
     await centerApi.markAllAnnouncementsRead();
-    notify("Barcha bildirishnomalar o'qildi deb belgilandi.", "success");
+    notify(t("notifications.toasts.allMarkedRead"), "success");
     await load();
   };
 
   const handleDelete = async (id: string) => {
     try {
       await centerApi.deleteAnnouncement(id);
-      notify("E'lon o'chirildi.", "success");
+      notify(t("notifications.toasts.deleted"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "O'chirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("notifications.toasts.deleteError")), "error");
     }
   };
 
@@ -92,11 +95,9 @@ export const NotificationsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <Bell className="w-6 h-6 text-indigo-600" />
-            Bildirishnomalar va E&apos;lonlar
+            {t("notifications.title")}
           </h1>
-          <p className="text-xs text-slate-500">
-            Markaz yangiliklari, Mock imtihon sanalari va guruh e&apos;lonlari
-          </p>
+          <p className="text-xs text-slate-500">{t("notifications.subtitle")}</p>
         </div>
         {unreadCount > 0 && (
           <button
@@ -104,7 +105,8 @@ export const NotificationsPage: React.FC = () => {
             onClick={() => void handleMarkAllRead()}
             className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <CheckCheck className="w-3.5 h-3.5" /> Barchasini o&apos;qildi ({unreadCount})
+            <CheckCheck className="w-3.5 h-3.5" />{" "}
+            {t("notifications.markAllReadBtn", { count: unreadCount })}
           </button>
         )}
       </div>
@@ -115,7 +117,7 @@ export const NotificationsPage: React.FC = () => {
           className="bg-white border border-indigo-200 rounded-xl p-5 space-y-3 shadow-xs"
         >
           <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
-            <Megaphone className="w-4 h-4 text-indigo-600" /> Yangi e&apos;lon yuborish
+            <Megaphone className="w-4 h-4 text-indigo-600" /> {t("notifications.form.heading")}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {isAdmin && (
@@ -124,10 +126,10 @@ export const NotificationsPage: React.FC = () => {
                 onChange={(e) => setTargetScope(e.target.value as "all" | "students" | "teachers" | "group")}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
               >
-                <option value="all">Hammaga (Barcha foydalanuvchilar)</option>
-                <option value="students">Faqat talabalarga</option>
-                <option value="teachers">Faqat ustozlarga</option>
-                <option value="group">Muayyan guruhga</option>
+                <option value="all">{t("notifications.form.scopeAll")}</option>
+                <option value="students">{t("notifications.form.scopeStudents")}</option>
+                <option value="teachers">{t("notifications.form.scopeTeachers")}</option>
+                <option value="group">{t("notifications.form.scopeGroup")}</option>
               </select>
             )}
             {(isTeacher || targetScope === "group") && (
@@ -137,7 +139,7 @@ export const NotificationsPage: React.FC = () => {
                 onChange={(e) => setTargetGroupId(e.target.value)}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
               >
-                <option value="">Guruhni tanlang...</option>
+                <option value="">{t("notifications.form.selectGroup")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} ({g.code})
@@ -150,14 +152,14 @@ export const NotificationsPage: React.FC = () => {
               onChange={(e) => setPriority(e.target.value as "normal" | "important" | "urgent")}
               className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
             >
-              <option value="normal">Oddiy e&apos;lon</option>
-              <option value="important">Muhim</option>
-              <option value="urgent">Shoshilinch</option>
+              <option value="normal">{t("notifications.form.priorityNormal")}</option>
+              <option value="important">{t("notifications.form.priorityImportant")}</option>
+              <option value="urgent">{t("notifications.form.priorityUrgent")}</option>
             </select>
           </div>
           <input
             required
-            placeholder="Sarlavha (masalan: Yakshanba kuni Mock IELTS imtihoni)"
+            placeholder={t("notifications.form.titlePlaceholder")}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -165,7 +167,7 @@ export const NotificationsPage: React.FC = () => {
           <textarea
             required
             rows={3}
-            placeholder="E'lon matnini kiriting..."
+            placeholder={t("notifications.form.bodyPlaceholder")}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -175,7 +177,8 @@ export const NotificationsPage: React.FC = () => {
             disabled={posting}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Send className="w-3.5 h-3.5" /> {posting ? "Yuborilmoqda..." : "E'lon qilish"}
+            <Send className="w-3.5 h-3.5" />{" "}
+            {posting ? t("notifications.form.submitting") : t("notifications.form.submit")}
           </button>
         </form>
       )}
@@ -200,16 +203,20 @@ export const NotificationsPage: React.FC = () => {
                         : "bg-slate-100 text-slate-600"
                   }`}
                 >
-                  {a.priority === "urgent" ? "Shoshilinch" : a.priority === "important" ? "Muhim" : "E'lon"}
+                  {a.priority === "urgent"
+                    ? t("notifications.badges.urgent")
+                    : a.priority === "important"
+                      ? t("notifications.badges.important")
+                      : t("notifications.badges.normal")}
                 </span>
                 <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
                   {a.target_group_name
-                    ? `Guruh: ${a.target_group_name}`
+                    ? t("notifications.badges.groupPrefix", { name: a.target_group_name })
                     : a.target_scope === "students"
-                      ? "Talabalar"
+                      ? t("notifications.badges.students")
                       : a.target_scope === "teachers"
-                        ? "Ustozlar"
-                        : "Hammaga"}
+                        ? t("notifications.badges.teachers")
+                        : t("notifications.badges.all")}
                 </span>
                 <h3 className="font-semibold text-sm text-slate-900">{a.title}</h3>
               </div>
@@ -220,7 +227,7 @@ export const NotificationsPage: React.FC = () => {
                     onClick={() => void handleMarkRead(a.id)}
                     className="text-xs text-indigo-600 hover:underline cursor-pointer"
                   >
-                    O&apos;qildi
+                    {t("notifications.markRead")}
                   </button>
                 )}
                 {(isAdmin || (isTeacher && a.created_by_id === user?.id)) && (
@@ -228,7 +235,8 @@ export const NotificationsPage: React.FC = () => {
                     type="button"
                     onClick={() => void handleDelete(a.id)}
                     className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                    title="O'chirish"
+                    title={t("notifications.deleteTitle")}
+                    aria-label={t("notifications.deleteTitle")}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -237,13 +245,13 @@ export const NotificationsPage: React.FC = () => {
             </div>
             <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">{a.body}</p>
             <div className="text-[11px] text-slate-400">
-              {a.created_by_name} • {new Date(a.created_at).toLocaleString()}
+              {a.created_by_name} • {formatDateTime(a.created_at)}
             </div>
           </div>
         ))}
         {items.length === 0 && (
           <div className="bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-sm text-slate-400">
-            Hali bildirishnomalar yo&apos;q.
+            {t("notifications.empty")}
           </div>
         )}
       </div>

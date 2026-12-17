@@ -12,6 +12,7 @@ export interface AuthUser {
   full_name: string;
   phone?: string | null;
   role: UserRole;
+  preferred_language?: "uz" | "ru" | "en";
   must_change_password: boolean;
   mfa_enabled?: boolean;
   mfa_required?: boolean;

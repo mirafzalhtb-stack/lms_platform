@@ -18,6 +18,7 @@ import {
   VideoOff,
   Youtube,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { getApiErrorMessage } from "../../api/client";
 import {
   adminApi,
@@ -37,6 +38,7 @@ import type { LessonMaterial } from "../../types/lms";
 export const CourseDetailPage: React.FC = () => {
   const { courseId = "" } = useParams();
   const { user } = useAuth();
+  const { t } = useTranslation(["courses", "common"]);
   const { notify } = useToast();
   const isAdmin = user?.role === "super_admin";
 
@@ -127,27 +129,27 @@ export const CourseDetailPage: React.FC = () => {
       const created = await coursesApi.addModule(courseId, { title: newModuleTitle.trim() });
       setNewModuleTitle("");
       setExpandedModules((prev) => ({ ...prev, [created.id]: true }));
-      notify("Yangi modul qo'shildi.", "success");
+      notify(t("courses:detail.toast.moduleAdded"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Modul qo'shib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses:detail.toast.moduleAddError")), "error");
     }
   };
 
   const handleAddLesson = async (e: React.FormEvent, modId: string) => {
     e.preventDefault();
-    const t = (newLessonTitleByMod[modId] ?? "").trim();
-    if (!t) return;
+    const lessonTitle = (newLessonTitleByMod[modId] ?? "").trim();
+    if (!lessonTitle) return;
     try {
-      const created = await coursesApi.createModuleLesson(modId, { title: t });
+      const created = await coursesApi.createModuleLesson(modId, { title: lessonTitle });
       setNewLessonTitleByMod((prev) => ({ ...prev, [modId]: "" }));
       setActiveModuleId(modId);
       setActiveLessonId(created.id);
       setActiveMaterial(null);
-      notify("Yangi mavzu qo'shildi.", "success");
+      notify(t("courses:detail.toast.lessonAdded"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Mavzu qo'shib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses:detail.toast.lessonAddError")), "error");
     }
   };
 
@@ -159,10 +161,10 @@ export const CourseDetailPage: React.FC = () => {
         setUploadProgress(0);
         await lmsApi.uploadMaterial(activeLessonId, f, f.name, setUploadProgress);
       }
-      notify("Umumiy material yuklandi.", "success");
+      notify(t("courses:detail.toast.materialUploaded"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Fayl yuklashda xato."), "error");
+      notify(getApiErrorMessage(err, t("courses:detail.toast.uploadError")), "error");
     } finally {
       setUploading(false);
       setUploadProgress(0);
@@ -174,15 +176,15 @@ export const CourseDetailPage: React.FC = () => {
     if (!activeLessonId || !ytUrl.trim()) return;
     try {
       await lmsApi.addYouTubeMaterial(activeLessonId, {
-        title: ytTitle.trim() || "Kurs videosi",
+        title: ytTitle.trim() || t("courses:detail.defaultVideoTitle"),
         youtube_url: ytUrl.trim(),
       });
       setYtTitle("");
       setYtUrl("");
-      notify("YouTube video biriktirildi.", "success");
+      notify(t("courses:detail.toast.youtubeAdded"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "YouTube link xato."), "error");
+      notify(getApiErrorMessage(err, t("courses:detail.toast.youtubeError")), "error");
     }
   };
 
@@ -192,15 +194,15 @@ export const CourseDetailPage: React.FC = () => {
     try {
       await adminApi.updateGroupModule(linkGroupId, linkModuleId);
       setLinkGroupId("");
-      notify("Guruh tanlangan modulga biriktirildi.", "success");
+      notify(t("courses:detail.toast.groupLinked"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Guruhni biriktirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses:detail.toast.groupLinkError")), "error");
     }
   };
 
   if (!course) {
-    return <div className="p-8 text-sm text-slate-500">Kurs yuklanmoqda...</div>;
+    return <div className="p-8 text-sm text-slate-500">{t("courses:detail.loading")}</div>;
   }
 
   let runningLessonCounter = 0;
@@ -212,7 +214,7 @@ export const CourseDetailPage: React.FC = () => {
           to="/courses"
           className="text-xs text-slate-500 hover:text-blue-600 inline-flex items-center gap-1.5"
         >
-          <ArrowLeft className="w-3.5 h-3.5" /> Kurslar ro&apos;yxatiga qaytish
+          <ArrowLeft className="w-3.5 h-3.5" /> {t("courses:detail.backToList")}
         </Link>
         <span className="text-xs font-mono px-2.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">
           {course.code}
@@ -230,10 +232,11 @@ export const CourseDetailPage: React.FC = () => {
                 <div className="w-12 h-12 rounded-xl bg-slate-200/70 text-slate-400 flex items-center justify-center mb-3">
                   <VideoOff className="w-6 h-6" />
                 </div>
-                <div className="text-sm font-semibold text-slate-700">Material tanlanmagan</div>
+                <div className="text-sm font-semibold text-slate-700">
+                  {t("courses:detail.noMaterialSelected")}
+                </div>
                 <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                  O&apos;ng tomondagi &ldquo;Kurs mavzulari&rdquo; ro&apos;yxatidan darslik va materialni
-                  tanlang yoki &ldquo;Materiallar&rdquo; bo&apos;limidan yangi fayl yuklang.
+                  {t("courses:detail.noMaterialHint")}
                 </p>
                 {isAdmin && activeLesson && (
                   <button
@@ -241,7 +244,7 @@ export const CourseDetailPage: React.FC = () => {
                     onClick={() => setBottomTab("materials")}
                     className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium cursor-pointer"
                   >
-                    + Ushbu darsga material yuklash
+                    {t("courses:detail.uploadToLesson")}
                   </button>
                 )}
               </div>
@@ -254,7 +257,7 @@ export const CourseDetailPage: React.FC = () => {
               </div>
             ) : !signedMediaUrl ? (
               <div className="min-h-[420px] flex items-center justify-center text-xs text-slate-400">
-                Fayl yuklanmoqda...
+                {t("courses:detail.loadingFile")}
               </div>
             ) : activeMaterial.material_type === "image" ? (
               <div className="p-4 bg-slate-50 flex justify-center">
@@ -275,7 +278,7 @@ export const CourseDetailPage: React.FC = () => {
                   download
                   className="px-4 py-2 bg-blue-600 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4" /> Yuklab olish (.docx)
+                  <Download className="w-4 h-4" /> {t("courses:detail.downloadDocx")}
                 </a>
               </div>
             )}
@@ -293,7 +296,7 @@ export const CourseDetailPage: React.FC = () => {
                     : "border-transparent text-slate-500 hover:text-slate-800"
                 }`}
               >
-                <Info className="w-3.5 h-3.5" /> Kurs ma&apos;lumoti
+                <Info className="w-3.5 h-3.5" /> {t("courses:detail.tabs.info")}
               </button>
               <button
                 type="button"
@@ -304,7 +307,8 @@ export const CourseDetailPage: React.FC = () => {
                     : "border-transparent text-slate-500 hover:text-slate-800"
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" /> Materiallar ({activeLesson?.materials.length ?? 0})
+                <FileText className="w-3.5 h-3.5" />{" "}
+                {t("courses:detail.tabs.materials", { count: activeLesson?.materials.length ?? 0 })}
               </button>
               <button
                 type="button"
@@ -315,7 +319,8 @@ export const CourseDetailPage: React.FC = () => {
                     : "border-transparent text-slate-500 hover:text-slate-800"
                 }`}
               >
-                <Users className="w-3.5 h-3.5" /> Biriktirilgan guruhlar ({course.groups.length})
+                <Users className="w-3.5 h-3.5" />{" "}
+                {t("courses:detail.tabs.groups", { count: course.groups.length })}
               </button>
             </div>
 
@@ -326,11 +331,11 @@ export const CourseDetailPage: React.FC = () => {
                     <h1 className="text-lg font-bold text-slate-900">{course.title}</h1>
                     <div className="mt-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                       <div className="text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5 text-blue-600" /> Kurs ta&apos;rifi
+                        <BookOpen className="w-3.5 h-3.5 text-blue-600" />{" "}
+                        {t("courses:detail.info.descriptionTitle")}
                       </div>
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        {course.description ||
-                          "Ushbu kursdagi har bir level moduli umumiy darsliklarni o'z ichiga oladi. O'qituvchilar o'z guruhlarida umumiy kontentdan foydalangan holda individual qo'shimchalar ham kirita oladilar."}
+                        {course.description || t("courses:detail.info.defaultDescription")}
                       </p>
                     </div>
                   </div>
@@ -339,28 +344,41 @@ export const CourseDetailPage: React.FC = () => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="p-4 rounded-xl border border-slate-200/90 space-y-3">
                       <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5 text-blue-600" /> Kurs ma&apos;lumotlari
+                        <Layers className="w-3.5 h-3.5 text-blue-600" />{" "}
+                        {t("courses:detail.info.detailsTitle")}
                       </div>
                       <div className="space-y-2 text-xs">
                         <div>
-                          <div className="text-[11px] text-slate-400">Kurs kodi</div>
+                          <div className="text-[11px] text-slate-400">
+                            {t("courses:detail.info.courseCode")}
+                          </div>
                           <div className="font-semibold text-slate-800">{course.code}</div>
                         </div>
                         <div>
-                          <div className="text-[11px] text-slate-400">Modullar (Levellar)</div>
-                          <div className="font-semibold text-slate-800">{course.total_modules} ta</div>
+                          <div className="text-[11px] text-slate-400">
+                            {t("courses:detail.info.modulesLabel")}
+                          </div>
+                          <div className="font-semibold text-slate-800">
+                            {t("courses:detail.info.countUnit", { count: course.total_modules })}
+                          </div>
                         </div>
                         <div>
-                          <div className="text-[11px] text-slate-400">Umumiy mavzular & materiallar</div>
+                          <div className="text-[11px] text-slate-400">
+                            {t("courses:detail.info.summaryLabel")}
+                          </div>
                           <div className="flex flex-wrap gap-1.5 mt-1">
                             <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-medium text-[11px]">
-                              Mavzular: {course.total_lessons} ta
+                              {t("courses:detail.info.lessonsBadge", { count: course.total_lessons })}
                             </span>
                             <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium text-[11px]">
-                              Materiallar: {course.total_materials} ta
+                              {t("courses:detail.info.materialsBadge", {
+                                count: course.total_materials,
+                              })}
                             </span>
                             <span className="px-2 py-0.5 rounded bg-violet-50 text-violet-700 font-medium text-[11px]">
-                              O&apos;quvchilar: {course.total_students} ta
+                              {t("courses:detail.info.studentsBadge", {
+                                count: course.total_students,
+                              })}
                             </span>
                           </div>
                         </div>
@@ -369,19 +387,20 @@ export const CourseDetailPage: React.FC = () => {
 
                     <div className="p-4 rounded-xl border border-slate-200/90 space-y-3">
                       <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-emerald-600" /> Mas&apos;ul o&apos;qituvchilar
+                        <Users className="w-3.5 h-3.5 text-emerald-600" />{" "}
+                        {t("courses:detail.info.teachersTitle")}
                       </div>
                       {course.teachers.length > 0 ? (
                         <div className="divide-y divide-slate-100">
-                          {course.teachers.map((t) => (
-                            <div key={t} className="py-2 text-xs font-medium text-slate-700">
-                              {t}
+                          {course.teachers.map((teacher) => (
+                            <div key={teacher} className="py-2 text-xs font-medium text-slate-700">
+                              {teacher}
                             </div>
                           ))}
                         </div>
                       ) : (
                         <p className="text-xs text-slate-400">
-                          Hozircha o&apos;qituvchi biriktirilgan guruh yo&apos;q.
+                          {t("courses:detail.info.noTeachers")}
                         </p>
                       )}
                     </div>
@@ -390,8 +409,8 @@ export const CourseDetailPage: React.FC = () => {
                   {/* Attached Groups 3-Column Grid */}
                   <div className="space-y-2.5">
                     <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-blue-600" /> Biriktirilgan guruhlar (
-                      {course.groups.length})
+                      <Users className="w-3.5 h-3.5 text-blue-600" />{" "}
+                      {t("courses:detail.tabs.groups", { count: course.groups.length })}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {course.groups.map((g) => (
@@ -402,13 +421,14 @@ export const CourseDetailPage: React.FC = () => {
                         >
                           <div className="font-semibold text-xs text-slate-900">{g.code}</div>
                           <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {g.module_title} • {g.student_count} o&apos;quvchi
+                            {g.module_title} •{" "}
+                            {t("courses:cards.studentsCount", { count: g.student_count })}
                           </div>
                         </Link>
                       ))}
                       {course.groups.length === 0 && (
                         <div className="sm:col-span-3 p-4 rounded-lg border border-dashed border-slate-200 text-center text-xs text-slate-400">
-                          Hali bu kurs modullariga guruh biriktirilmagan.
+                          {t("courses:detail.info.noGroups")}
                         </div>
                       )}
                     </div>
@@ -421,7 +441,7 @@ export const CourseDetailPage: React.FC = () => {
                   {activeLesson ? (
                     <>
                       <div className="text-sm font-semibold text-slate-900">
-                        Tanlangan mavzu: {activeLesson.title}
+                        {t("courses:detail.materials.selectedLesson", { title: activeLesson.title })}
                       </div>
                       {isAdmin && (
                         <>
@@ -430,12 +450,12 @@ export const CourseDetailPage: React.FC = () => {
                             multiple
                             uploading={uploading}
                             progress={uploadProgress}
-                            helperText="Bu yerga yuklangan .html prezentatsiya, video va hujjatlar shu modulga biriktirilgan BARCHA guruhlarda ko'rinadi."
+                            helperText={t("courses:detail.materials.dropzoneHelper")}
                             onFilesSelected={(files) => void handleUploadFiles(files)}
                           />
                           <form onSubmit={handleAddYouTube} className="flex flex-wrap gap-2">
                             <input
-                              placeholder="Video sarlavhasi"
+                              placeholder={t("courses:detail.materials.videoTitlePlaceholder")}
                               value={ytTitle}
                               onChange={(e) => setYtTitle(e.target.value)}
                               className="flex-1 min-w-[150px] px-3 py-2 text-xs border border-slate-300 rounded-lg"
@@ -450,7 +470,7 @@ export const CourseDetailPage: React.FC = () => {
                               type="submit"
                               className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              <Youtube className="w-4 h-4" /> YouTube qo&apos;shish
+                              <Youtube className="w-4 h-4" /> {t("courses:detail.materials.addYoutube")}
                             </button>
                           </form>
                         </>
@@ -485,9 +505,11 @@ export const CourseDetailPage: React.FC = () => {
                                   e.stopPropagation();
                                   await lmsApi.deleteMaterial(m.id);
                                   if (activeMaterial?.id === m.id) setActiveMaterial(null);
-                                  notify("Material o'chirildi.", "success");
+                                  notify(t("courses:detail.toast.materialDeleted"), "success");
                                   await load();
                                 }}
+                                title={t("common:delete")}
+                                aria-label={t("common:delete")}
                                 className="text-slate-400 hover:text-rose-600 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -497,14 +519,14 @@ export const CourseDetailPage: React.FC = () => {
                         ))}
                         {activeLesson.materials.length === 0 && (
                           <div className="p-6 text-center text-xs text-slate-400">
-                            Ushbu mavzuda hali umumiy material yo&apos;q.
+                            {t("courses:detail.materials.empty")}
                           </div>
                         )}
                       </div>
                     </>
                   ) : (
                     <div className="p-6 text-center text-xs text-slate-400">
-                      O&apos;ng tomondan mavzu tanlang.
+                      {t("courses:detail.materials.selectLessonHint")}
                     </div>
                   )}
                 </div>
@@ -523,7 +545,7 @@ export const CourseDetailPage: React.FC = () => {
                         onChange={(e) => setLinkGroupId(e.target.value)}
                         className="flex-1 min-w-[180px] px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                       >
-                        <option value="">Guruhni tanlang...</option>
+                        <option value="">{t("courses:detail.groups.selectGroup")}</option>
                         {allGroups.map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.name} ({g.code})
@@ -536,7 +558,7 @@ export const CourseDetailPage: React.FC = () => {
                         onChange={(e) => setLinkModuleId(e.target.value)}
                         className="flex-1 min-w-[180px] px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                       >
-                        <option value="">Modul (Level) tanlang...</option>
+                        <option value="">{t("courses:detail.groups.selectModule")}</option>
                         {course.modules.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.title}
@@ -547,7 +569,7 @@ export const CourseDetailPage: React.FC = () => {
                         type="submit"
                         className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <Link2 className="w-3.5 h-3.5" /> Biriktirish
+                        <Link2 className="w-3.5 h-3.5" /> {t("courses:detail.groups.linkButton")}
                       </button>
                     </form>
                   )}
@@ -560,7 +582,8 @@ export const CourseDetailPage: React.FC = () => {
                         </div>
                         <div className="text-[11px] text-blue-600 font-medium mt-0.5">{g.module_title}</div>
                         <div className="text-[11px] text-slate-500 mt-1">
-                          {g.student_count} o&apos;quvchi • {g.teachers.join(", ") || "O'qituvchisiz"}
+                          {t("courses:cards.studentsCount", { count: g.student_count })} •{" "}
+                          {g.teachers.join(", ") || t("courses:detail.groups.noTeacher")}
                         </div>
                       </div>
                     ))}
@@ -571,12 +594,15 @@ export const CourseDetailPage: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT COLUMN (~32%): Sticky "Kurs mavzulari" Accordion with Numbered Blue Badges */}
+        {/* RIGHT COLUMN (~32%): Sticky Course Syllabus Accordion with Numbered Blue Badges */}
         <div className="xl:col-span-4 bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden xl:sticky xl:top-4 max-h-[calc(100vh-110px)] flex flex-col">
           <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="font-semibold text-sm text-slate-900">Kurs mavzulari</h2>
+            <h2 className="font-semibold text-sm text-slate-900">{t("courses:detail.sidebar.title")}</h2>
             <span className="text-[11px] text-slate-400">
-              {course.total_modules} modul • {course.total_lessons} dars
+              {t("courses:detail.sidebar.summary", {
+                modules: course.total_modules,
+                lessons: course.total_lessons,
+              })}
             </span>
           </div>
 
@@ -597,7 +623,11 @@ export const CourseDetailPage: React.FC = () => {
                         {mod.title}
                       </div>
                       <div className="text-[10px] text-slate-500">
-                        Modul {modIdx + 1} • {mod.lessons.length} mavzu • {mod.group_count} guruh
+                        {t("courses:detail.sidebar.moduleMeta", {
+                          index: modIdx + 1,
+                          lessons: mod.lessons.length,
+                          groups: mod.group_count,
+                        })}
                       </div>
                     </div>
                     {isExpanded ? (
@@ -639,7 +669,9 @@ export const CourseDetailPage: React.FC = () => {
                                   {lesson.title}
                                 </div>
                                 <div className="text-[10px] text-slate-400 mt-0.5">
-                                  Umumiy dars • {lesson.materials.length} material
+                                  {t("courses:detail.sidebar.lessonMeta", {
+                                    count: lesson.materials.length,
+                                  })}
                                 </div>
                               </div>
                             </button>
@@ -679,7 +711,7 @@ export const CourseDetailPage: React.FC = () => {
                           className="pt-1.5 flex gap-1.5"
                         >
                           <input
-                            placeholder="+ Yangi mavzu nomi..."
+                            placeholder={t("courses:detail.sidebar.newLessonPlaceholder")}
                             value={newLessonTitleByMod[mod.id] ?? ""}
                             onChange={(e) =>
                               setNewLessonTitleByMod((prev) => ({ ...prev, [mod.id]: e.target.value }))
@@ -688,6 +720,7 @@ export const CourseDetailPage: React.FC = () => {
                           />
                           <button
                             type="submit"
+                            aria-label={t("common:add")}
                             className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -707,7 +740,7 @@ export const CourseDetailPage: React.FC = () => {
               className="p-3 border-t border-slate-200 bg-slate-50 flex gap-1.5"
             >
               <input
-                placeholder="Yangi modul (level)..."
+                placeholder={t("courses:detail.sidebar.newModulePlaceholder")}
                 value={newModuleTitle}
                 onChange={(e) => setNewModuleTitle(e.target.value)}
                 className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
@@ -716,7 +749,7 @@ export const CourseDetailPage: React.FC = () => {
                 type="submit"
                 className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" /> Modul
+                <Plus className="w-3.5 h-3.5" /> {t("courses:detail.sidebar.addModule")}
               </button>
             </form>
           )}

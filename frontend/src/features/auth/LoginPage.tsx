@@ -1,12 +1,15 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, GraduationCap, KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { getApiErrorMessage } from "../../api/client";
 import { useAuth } from "../../app/AuthContext";
+import { LanguageSwitcher } from "../../components/ui/LanguageSwitcher";
 import type { AuthUser } from "../../types/lms";
 
 export const LoginPage: React.FC = () => {
   const { login, completeMfaLogin } = useAuth();
+  const { t } = useTranslation(["auth", "common"]);
   const navigate = useNavigate();
   const [email, setEmail] = useState("admin@lms.com");
   const [password, setPassword] = useState("");
@@ -40,7 +43,7 @@ export const LoginPage: React.FC = () => {
         routeAfterAuth(result.user);
       }
     } catch (err) {
-      setError(getApiErrorMessage(err, "Invalid email or password."));
+      setError(getApiErrorMessage(err, t("auth:login.invalidCredentials")));
     } finally {
       setSubmitting(false);
     }
@@ -59,7 +62,7 @@ export const LoginPage: React.FC = () => {
       );
       routeAfterAuth(user);
     } catch (err) {
-      setError(getApiErrorMessage(err, "Tasdiqlash kodi noto'g'ri."));
+      setError(getApiErrorMessage(err, t("auth:login.invalidMfaCode")));
     } finally {
       setSubmitting(false);
     }
@@ -68,20 +71,24 @@ export const LoginPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
+        <div className="flex justify-end mb-4">
+          <LanguageSwitcher />
+        </div>
+
         <div className="flex items-center gap-3 mb-6">
           <div className="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
             {mfaToken ? <ShieldCheck className="w-6 h-6" /> : <GraduationCap className="w-6 h-6" />}
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              {mfaToken ? "Ikki bosqichli tasdiqlash" : "LMS Platform"}
+              {mfaToken ? t("auth:login.mfaTitle") : t("auth:login.brandTitle")}
             </h1>
             <p className="text-sm text-slate-500">
               {mfaToken
                 ? useBackupCode
-                  ? "Bir martalik zaxira kodni kiriting"
-                  : "Authenticator ilovasidagi 6 xonali kodni kiriting"
-                : "Sign in to your role workspace"}
+                  ? t("auth:login.enterBackupCode")
+                  : t("auth:login.enterTotpCode")
+                : t("auth:login.subtitle")}
             </p>
           </div>
         </div>
@@ -95,7 +102,9 @@ export const LoginPage: React.FC = () => {
         {!mfaToken ? (
           <form onSubmit={handlePasswordSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                {t("auth:login.emailLabel")}
+              </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
@@ -104,13 +113,15 @@ export const LoginPage: React.FC = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  placeholder="you@lms.com"
+                  placeholder={t("auth:login.emailPlaceholder")}
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                {t("auth:login.passwordLabel")}
+              </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
@@ -129,19 +140,18 @@ export const LoginPage: React.FC = () => {
               disabled={submitting}
               className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-medium text-sm rounded-lg transition cursor-pointer"
             >
-              {submitting ? "Signing in..." : "Sign in"}
+              {submitting ? t("auth:login.signingIn") : t("auth:login.signIn")}
             </button>
 
             <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
-              Boshlang&apos;ich parol: Familiya va ism bosh harflari + telefon raqamingizning oxirgi 9
-              raqami (masalan: Ks901234567)
+              {t("auth:login.initialPasswordHint")}
             </p>
           </form>
         ) : (
           <form onSubmit={handleMfaSubmit} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">
-                {useBackupCode ? "Zaxira kod (Backup code)" : "6 xonali tasdiqlash kodi"}
+                {useBackupCode ? t("auth:login.backupCodeLabel") : t("auth:login.totpCodeLabel")}
               </label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -169,7 +179,7 @@ export const LoginPage: React.FC = () => {
               disabled={submitting}
               className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-medium text-sm rounded-lg transition cursor-pointer"
             >
-              {submitting ? "Tekshirilmoqda..." : "Tasdiqlash va kirish"}
+              {submitting ? t("auth:login.verifying") : t("auth:login.verifyAndSignIn")}
             </button>
 
             <div className="flex items-center justify-between pt-1 text-xs">
@@ -182,7 +192,7 @@ export const LoginPage: React.FC = () => {
                 }}
                 className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Orqaga
+                <ArrowLeft className="w-3.5 h-3.5" /> {t("common:back")}
               </button>
               <button
                 type="button"
@@ -193,7 +203,7 @@ export const LoginPage: React.FC = () => {
                 }}
                 className="text-indigo-600 hover:underline font-medium cursor-pointer"
               >
-                {useBackupCode ? "Authenticator kodi orqali kirish" : "Zaxira koddan foydalanish"}
+                {useBackupCode ? t("auth:login.useTotpCode") : t("auth:login.useBackupCode")}
               </button>
             </div>
           </form>

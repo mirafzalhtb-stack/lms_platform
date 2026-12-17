@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import axios from "axios";
 import { ArrowLeft, BookOpen, CheckCircle2, ClipboardList, Download, FileCode2, FileText, Film, Lock, Receipt, Trophy } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
@@ -11,6 +12,7 @@ import { VideoPlayerWithNotes } from "../../components/viewers/VideoPlayerWithNo
 import { PaymentSubmitModal } from "./PaymentSubmitModal";
 
 export const LessonPlayerPage: React.FC = () => {
+  const { t } = useTranslation("student");
   const { groupId = "" } = useParams();
   const [searchParams] = useSearchParams();
   const [viewTab, setViewTab] = useState<"lessons" | "leaderboard">("lessons");
@@ -18,6 +20,7 @@ export const LessonPlayerPage: React.FC = () => {
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [activeMaterial, setActiveMaterial] = useState<LessonMaterial | null>(null);
   const [signedMediaUrl, setSignedMediaUrl] = useState<string | null>(null);
+  const [isPaymentBlocked, setIsPaymentBlocked] = useState(false);
   const [paymentBlockReason, setPaymentBlockReason] = useState<string | null>(null);
   const [myGroups, setMyGroups] = useState<StudyGroup[]>([]);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -28,6 +31,7 @@ export const LessonPlayerPage: React.FC = () => {
 
   useEffect(() => {
     if (!groupId) return;
+    setIsPaymentBlocked(false);
     setPaymentBlockReason(null);
     void Promise.all([
       lmsApi.listGroupLessons(groupId),
@@ -44,9 +48,8 @@ export const LessonPlayerPage: React.FC = () => {
       })
       .catch((err) => {
         if (axios.isAxiosError(err) && err.response?.status === 402) {
-          setPaymentBlockReason(
-            getApiErrorMessage(err, "To'lov qilinmagani sababli ushbu guruh darsliklari bloklangan.")
-          );
+          setIsPaymentBlocked(true);
+          setPaymentBlockReason(getApiErrorMessage(err, ""));
         }
       });
   }, [groupId, searchParams]);
@@ -82,9 +85,9 @@ export const LessonPlayerPage: React.FC = () => {
             to="/student"
             className="text-xs text-slate-500 hover:text-indigo-600 inline-flex items-center gap-1 mb-1"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to My Courses
+            <ArrowLeft className="w-3.5 h-3.5" /> {t("lessonPlayer.backToCourses")}
           </Link>
-          <h1 className="text-2xl font-bold text-slate-900">Interactive Lesson Player</h1>
+          <h1 className="text-2xl font-bold text-slate-900">{t("lessonPlayer.title")}</h1>
         </div>
 
         <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1">
@@ -95,7 +98,7 @@ export const LessonPlayerPage: React.FC = () => {
               viewTab === "lessons" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5" /> Darslar va Vazifalar
+            <BookOpen className="w-3.5 h-3.5" /> {t("lessonPlayer.tabs.lessons")}
           </button>
           <button
             type="button"
@@ -104,23 +107,24 @@ export const LessonPlayerPage: React.FC = () => {
               viewTab === "leaderboard" ? "bg-amber-500 text-white" : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Trophy className="w-3.5 h-3.5" /> Guruh Reytingi
+            <Trophy className="w-3.5 h-3.5" /> {t("lessonPlayer.tabs.leaderboard")}
           </button>
         </div>
       </div>
 
       {viewTab === "leaderboard" ? (
         <GroupLeaderboardPanel groupId={groupId} />
-      ) : paymentBlockReason ? (
+      ) : isPaymentBlocked ? (
         <div className="bg-white border border-rose-200 rounded-2xl p-10 max-w-xl mx-auto text-center space-y-4 shadow-sm">
           <div className="w-14 h-14 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
             <Lock className="w-7 h-7" />
           </div>
-          <h2 className="text-xl font-bold text-slate-900">Darsliklar vaqtincha bloklangan</h2>
-          <p className="text-sm text-slate-600 leading-relaxed">{paymentBlockReason}</p>
+          <h2 className="text-xl font-bold text-slate-900">{t("lessonPlayer.blockedTitle")}</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {paymentBlockReason || t("lessonPlayer.paymentBlockedFallback")}
+          </p>
           <p className="text-xs text-slate-500">
-            To&apos;lov amalga oshirilgach, ma&apos;muriyat tasdiqlashi yoki Google Sheets sinxronlanishi
-            bilan darsliklar avtomatik ochiladi.
+            {t("lessonPlayer.blockedHint")}
           </p>
           <div className="pt-2 flex flex-wrap justify-center gap-3">
             <button
@@ -128,19 +132,19 @@ export const LessonPlayerPage: React.FC = () => {
               onClick={() => setShowPaymentModal(true)}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Receipt className="w-4 h-4" /> To&apos;lov chekini yuborish
+              <Receipt className="w-4 h-4" /> {t("lessonPlayer.submitReceipt")}
             </button>
             <Link
               to="/student"
               className="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium"
             >
-              Kurslarimga qaytish
+              {t("lessonPlayer.returnToCourses")}
             </Link>
             <Link
               to="/schedule"
               className="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium"
             >
-              Raspisaniyani ko&apos;rish
+              {t("lessonPlayer.viewSchedule")}
             </Link>
           </div>
           {showPaymentModal && (
@@ -155,7 +159,7 @@ export const LessonPlayerPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <div className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <h2 className="font-semibold text-sm text-slate-900">Lessons & Materials</h2>
+            <h2 className="font-semibold text-sm text-slate-900">{t("lessonPlayer.lessonsAndMaterials")}</h2>
             {lessons.map((lesson, idx) => {
               const prevLesson = idx > 0 ? lessons[idx - 1] : null;
               const showLevelHeader =
@@ -178,10 +182,10 @@ export const LessonPlayerPage: React.FC = () => {
                         }`}
                       >
                         {lesson.level_status === "previous_level"
-                          ? "O'tilgan level"
+                          ? t("lessonPlayer.levelStatus.previous")
                           : lesson.level_status === "current_level"
-                            ? "Joriy level"
-                            : "Keyingi level"}
+                            ? t("lessonPlayer.levelStatus.current")
+                            : t("lessonPlayer.levelStatus.next")}
                       </span>
                     </div>
                   )}
@@ -197,13 +201,13 @@ export const LessonPlayerPage: React.FC = () => {
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       ) : null}
                       <span>
-                        Lesson {idx + 1}: {lesson.title}
+                        {t("lessonPlayer.lessonPrefix", { num: idx + 1, title: lesson.title })}
                       </span>
                     </span>
                   </div>
                   {isLocked ? (
                     <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] text-slate-400">
-                      {lesson.lock_reason || "Dars hali ochilmagan"}
+                      {lesson.lock_reason || t("lessonPlayer.lessonLockedFallback")}
                     </div>
                   ) : (
                     lesson.materials.map((m) => (
@@ -234,7 +238,7 @@ export const LessonPlayerPage: React.FC = () => {
 
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
             <h2 className="font-semibold text-sm text-slate-900 flex items-center gap-1.5">
-              <ClipboardList className="w-4 h-4 text-indigo-600" /> Assignments
+              <ClipboardList className="w-4 h-4 text-indigo-600" /> {t("lessonPlayer.assignmentsTitle")}
             </h2>
             {assignments.map((a) =>
               a.is_unlocked === false ? (
@@ -247,7 +251,9 @@ export const LessonPlayerPage: React.FC = () => {
                     <span className="truncate">{a.title}</span>
                   </div>
                   <div className="text-[10px] text-slate-400">
-                    {a.lesson_title ? `${a.lesson_title} darsi o'tilganda ochiladi` : "Dars o'tilganda ochiladi"}
+                    {a.lesson_title
+                      ? t("lessonPlayer.unlocksAfterLesson", { lesson: a.lesson_title })
+                      : t("lessonPlayer.unlocksAfterLessonGeneric")}
                   </div>
                 </div>
               ) : (
@@ -258,13 +264,15 @@ export const LessonPlayerPage: React.FC = () => {
                 >
                   <div className="text-xs font-medium text-slate-900">{a.title}</div>
                   <div className="text-[11px] text-slate-500 uppercase mt-0.5">
-                    {a.assignment_type}
+                    {t(`assignmentTypes.${a.assignment_type}`, { defaultValue: a.assignment_type })}
                     {a.lesson_title ? ` • ${a.lesson_title}` : ""}
                   </div>
                 </Link>
               )
             )}
-            {assignments.length === 0 && <p className="text-xs text-slate-400">No assignments yet.</p>}
+            {assignments.length === 0 && (
+              <p className="text-xs text-slate-400">{t("lessonPlayer.emptyAssignments")}</p>
+            )}
           </div>
         </div>
 
@@ -277,7 +285,7 @@ export const LessonPlayerPage: React.FC = () => {
               return (
                 <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-indigo-950">
                   <div className="text-xs font-semibold text-indigo-700 mb-1">
-                    Teacher Notes — {parentLesson.title}
+                    {t("lessonPlayer.teacherNotes", { title: parentLesson.title })}
                   </div>
                   <p className="whitespace-pre-wrap">{parentLesson.custom_notes}</p>
                 </div>
@@ -285,7 +293,7 @@ export const LessonPlayerPage: React.FC = () => {
             })()}
           {!activeMaterial ? (
             <div className="bg-white border border-dashed border-slate-300 rounded-xl p-12 text-center text-sm text-slate-400">
-              Select a lesson material on the left to begin.
+              {t("lessonPlayer.selectMaterialPrompt")}
             </div>
           ) : activeMaterial.material_type === "html_presentation" ? (
             <HtmlPresentationFrame materialId={activeMaterial.id} title={activeMaterial.title} />
@@ -294,7 +302,7 @@ export const LessonPlayerPage: React.FC = () => {
             <VideoPlayerWithNotes material={activeMaterial} canCreateQuestions />
           ) : !signedMediaUrl ? (
             <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-400">
-              Loading authenticated file...
+              {t("lessonPlayer.loadingFile")}
             </div>
           ) : activeMaterial.material_type === "image" ? (
             <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -305,7 +313,7 @@ export const LessonPlayerPage: React.FC = () => {
                   download
                   className="text-xs text-indigo-600 inline-flex items-center gap-1"
                 >
-                  <Download className="w-3.5 h-3.5" /> Download
+                  <Download className="w-3.5 h-3.5" /> {t("lessonPlayer.download")}
                 </a>
               </div>
               <img src={signedMediaUrl} alt={activeMaterial.title} className="max-w-full rounded-lg" />
@@ -320,7 +328,7 @@ export const LessonPlayerPage: React.FC = () => {
                   rel="noreferrer"
                   className="text-xs text-indigo-600 inline-flex items-center gap-1"
                 >
-                  <Download className="w-3.5 h-3.5" /> Open / Download
+                  <Download className="w-3.5 h-3.5" /> {t("lessonPlayer.openOrDownload")}
                 </a>
               </div>
               <iframe title={activeMaterial.title} src={signedMediaUrl} className="w-full h-[640px] border-0" />
@@ -334,7 +342,7 @@ export const LessonPlayerPage: React.FC = () => {
                 download
                 className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium"
               >
-                <Download className="w-4 h-4" /> Download Document (.docx)
+                <Download className="w-4 h-4" /> {t("lessonPlayer.downloadDocx")}
               </a>
             </div>
           )}

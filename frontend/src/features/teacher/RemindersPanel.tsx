@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Bell, CheckCircle2, Circle, Plus, Trash2 } from "lucide-react";
 import { lmsApi, type TeacherReminder } from "../../api/endpoints";
+import { formatDateTime } from "../../core/format";
 import type { StudyGroup } from "../../types/lms";
 
 export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) => {
+  const { t } = useTranslation("teacher");
   const [reminders, setReminders] = useState<TeacherReminder[]>([]);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
@@ -56,20 +59,20 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
     <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
       <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
         <Bell className="w-4 h-4 text-indigo-600" />
-        <h2 className="font-semibold text-slate-900 text-sm">Teacher Reminders</h2>
+        <h2 className="font-semibold text-slate-900 text-sm">{t("reminders.title")}</h2>
       </div>
 
       <form onSubmit={handleAdd} className="mt-3 space-y-2.5">
         <input
           required
-          placeholder="Reminder title (e.g. Grade Python lab before Friday)"
+          placeholder={t("reminders.titlePlaceholder")}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
         />
         <textarea
           rows={2}
-          placeholder="Optional notes..."
+          placeholder={t("reminders.notesPlaceholder")}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg resize-none"
@@ -80,16 +83,16 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
             onChange={(e) => setPriority(e.target.value as "low" | "medium" | "high")}
             className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
           >
-            <option value="low">Low Priority</option>
-            <option value="medium">Medium Priority</option>
-            <option value="high">High Priority</option>
+            <option value="low">{t("reminders.priority.lowOption")}</option>
+            <option value="medium">{t("reminders.priority.mediumOption")}</option>
+            <option value="high">{t("reminders.priority.highOption")}</option>
           </select>
           <select
             value={groupId}
             onChange={(e) => setGroupId(e.target.value)}
             className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
           >
-            <option value="">General note</option>
+            <option value="">{t("reminders.generalNote")}</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name}
@@ -108,7 +111,7 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
             type="submit"
             className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Add
+            <Plus className="w-3.5 h-3.5" /> {t("reminders.add")}
           </button>
         </div>
       </form>
@@ -125,6 +128,10 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
               <button
                 type="button"
                 onClick={() => void toggle(r)}
+                title={r.is_completed ? t("reminders.markIncomplete") : t("reminders.markComplete")}
+                aria-label={
+                  r.is_completed ? t("reminders.markIncomplete") : t("reminders.markComplete")
+                }
                 className="mt-0.5 text-slate-400 hover:text-emerald-600 cursor-pointer"
               >
                 {r.is_completed ? (
@@ -139,12 +146,12 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
                 </div>
                 {r.notes && <p className="text-slate-500 mt-0.5">{r.notes}</p>}
                 <div className="flex items-center gap-2 mt-1.5">
-                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${priorityColors[r.priority]}`}>
-                    {r.priority.toUpperCase()}
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium uppercase ${priorityColors[r.priority]}`}>
+                    {t(`reminders.priority.${r.priority}`)}
                   </span>
                   {r.due_at && (
                     <span className="text-[11px] text-slate-400">
-                      Due: {new Date(r.due_at).toLocaleString()}
+                      {t("reminders.due", { date: formatDateTime(r.due_at) })}
                     </span>
                   )}
                 </div>
@@ -153,6 +160,8 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
             <button
               type="button"
               onClick={() => void remove(r.id)}
+              title={t("reminders.delete")}
+              aria-label={t("reminders.delete")}
               className="text-slate-400 hover:text-rose-600 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -160,7 +169,7 @@ export const RemindersPanel: React.FC<{ groups: StudyGroup[] }> = ({ groups }) =
           </div>
         ))}
         {reminders.length === 0 && (
-          <p className="text-xs text-slate-400 text-center py-6">No reminders yet.</p>
+          <p className="text-xs text-slate-400 text-center py-6">{t("reminders.empty")}</p>
         )}
       </div>
     </div>

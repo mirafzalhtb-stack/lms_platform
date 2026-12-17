@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   BarChart3,
@@ -24,6 +25,7 @@ interface QuizResultsPanelProps {
 }
 
 export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId }) => {
+  const { t } = useTranslation("quiz");
   const { notify } = useToast();
   const [data, setData] = useState<QuizResultsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -46,7 +48,7 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
       const res = await quizApi.getResults(assignmentId);
       setData(res);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Test natijalarini yuklab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("results.toast.loadError")), "error");
     } finally {
       setLoading(false);
     }
@@ -77,15 +79,18 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
     setRegrading(true);
     try {
       const res = await quizApi.regrade(assignmentId, {
-        reason: "Savollar bankidagi joriy javoblar bo'yicha qayta hisoblash",
+        reason: t("results.regradeAllReason"),
       });
       notify(
-        `${res.regraded_attempts} ta urinish qayta hisoblandi (${res.changed_attempts} ta natija o'zgardi).`,
+        t("results.toast.regradeAllSuccess", {
+          regraded: res.regraded_attempts,
+          changed: res.changed_attempts,
+        }),
         "success"
       );
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Qayta baholashda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("results.toast.regradeError")), "error");
     } finally {
       setRegrading(false);
     }
@@ -128,53 +133,63 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
           correct_answer_json: correctJson,
           points: Number(fixPoints || fixingQuestion.points),
         },
-        reason: fixReason.trim() || "Savol javobi tuzatilib barcha urinishlar qayta baholandi",
+        reason: fixReason.trim() || t("results.fixRegradeDefaultReason"),
       });
       notify(
-        `Savol tuzatildi! ${res.regraded_attempts} ta urinish qayta baholandi (${res.changed_attempts} ta ball o'zgardi).`,
+        t("results.toast.fixRegradeSuccess", {
+          regraded: res.regraded_attempts,
+          changed: res.changed_attempts,
+        }),
         "success"
       );
       setFixingQuestion(null);
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Qayta baholashda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("results.toast.regradeError")), "error");
     } finally {
       setRegrading(false);
     }
   };
 
   if (loading || !data) {
-    return <div className="p-8 text-center text-sm text-slate-400">Test statistikasi yuklanmoqda...</div>;
+    return <div className="p-8 text-center text-sm text-slate-400">{t("results.loading")}</div>;
   }
+
+  const getFixHint = (qType: string): string => {
+    if (qType === "multiple_choice") return t("results.fixModal.hintMultiple");
+    if (qType === "short_answer") return t("results.fixModal.hintShort");
+    if (qType === "true_false") return t("results.fixModal.hintBool");
+    return t("results.fixModal.hintValue");
+  };
 
   return (
     <div className="space-y-5">
       {/* KPI Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-[11px] text-slate-500">Topshirganlar</div>
+          <div className="text-[11px] text-slate-500">{t("results.kpi.attempted")}</div>
           <div className="text-xl font-bold text-slate-900 mt-1">
             {data.summary.attempted_students} / {data.summary.total_students}
           </div>
         </div>
         <div className="bg-white border border-emerald-200 rounded-xl p-4">
-          <div className="text-[11px] text-emerald-700">O'tganlar</div>
+          <div className="text-[11px] text-emerald-700">{t("results.kpi.passed")}</div>
           <div className="text-xl font-bold text-emerald-700 mt-1">
-            {data.summary.passed_students} ta
+            {t("results.kpi.passedCount", { count: data.summary.passed_students })}
           </div>
         </div>
         <div className="bg-white border border-indigo-200 rounded-xl p-4">
-          <div className="text-[11px] text-indigo-700">O'rtacha foiz</div>
+          <div className="text-[11px] text-indigo-700">{t("results.kpi.averagePct")}</div>
           <div className="text-xl font-bold text-indigo-700 mt-1">
             {data.summary.average_pct}%
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-[11px] text-slate-500">Eng yuqori</div>
+          <div className="text-[11px] text-slate-500">{t("results.kpi.highestPct")}</div>
           <div className="text-xl font-bold text-slate-900 mt-1">{data.summary.highest_pct}%</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-[11px] text-slate-500">Eng past</div>
+          <div className="text-[11px] text-slate-500">{t("results.kpi.lowestPct")}</div>
           <div className="text-xl font-bold text-slate-900 mt-1">{data.summary.lowest_pct}%</div>
         </div>
       </div>
@@ -189,7 +204,7 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
               tab === "students" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
             }`}
           >
-            Talabalar natijalari ({data.student_results.length})
+            {t("results.tabs.students", { count: data.student_results.length })}
           </button>
           <button
             type="button"
@@ -199,7 +214,7 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
-            Savollar statistikasi ({data.question_stats.length})
+            {t("results.tabs.questions", { count: data.question_stats.length })}
           </button>
         </div>
 
@@ -211,7 +226,7 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${regrading ? "animate-spin" : ""}`} />
-            Qayta baholash (Re-grade)
+            {t("results.regradeAll")}
           </button>
           <button
             type="button"
@@ -219,7 +234,7 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            XLSX Eksport
+            {t("results.exportXlsx")}
           </button>
         </div>
       </div>
@@ -230,14 +245,14 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
               <tr>
-                <th className="text-left px-4 py-2.5 font-semibold">Talaba</th>
-                <th className="text-center px-3 py-2.5 font-semibold">Urinishlar</th>
-                <th className="text-right px-3 py-2.5 font-semibold">Ball</th>
-                <th className="text-right px-3 py-2.5 font-semibold">Foiz</th>
-                <th className="text-center px-3 py-2.5 font-semibold">Holat</th>
-                <th className="text-center px-3 py-2.5 font-semibold">Tab almashish</th>
-                <th className="text-right px-3 py-2.5 font-semibold">Vaqt</th>
-                <th className="text-right px-4 py-2.5 font-semibold">Ko'rish</th>
+                <th className="text-left px-4 py-2.5 font-semibold">{t("results.table.student")}</th>
+                <th className="text-center px-3 py-2.5 font-semibold">{t("results.table.attempts")}</th>
+                <th className="text-right px-3 py-2.5 font-semibold">{t("results.table.score")}</th>
+                <th className="text-right px-3 py-2.5 font-semibold">{t("results.table.percentage")}</th>
+                <th className="text-center px-3 py-2.5 font-semibold">{t("results.table.status")}</th>
+                <th className="text-center px-3 py-2.5 font-semibold">{t("results.table.tabSwitches")}</th>
+                <th className="text-right px-3 py-2.5 font-semibold">{t("results.table.duration")}</th>
+                <th className="text-right px-4 py-2.5 font-semibold">{t("results.table.view")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -257,19 +272,23 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                   <td className="text-center px-3 py-3">
                     {r.passed === true ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">
-                        <CheckCircle2 className="w-3 h-3" /> O'tdi
+                        <CheckCircle2 className="w-3 h-3" /> {t("results.status.passed")}
                       </span>
                     ) : r.passed === false ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-medium">
-                        <XCircle className="w-3 h-3" /> O'tmadi
+                        <XCircle className="w-3 h-3" /> {t("results.status.failed")}
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
-                        {r.status === "in_progress" ? "Jarayonda" : "Boshlamagan"}
+                        {r.status === "in_progress"
+                          ? t("results.status.inProgress")
+                          : t("results.status.notStarted")}
                       </span>
                     )}
                     {r.auto_submitted && (
-                      <div className="text-[10px] text-amber-600 mt-0.5">avto-topshirilgan</div>
+                      <div className="text-[10px] text-amber-600 mt-0.5">
+                        {t("results.status.autoSubmitted")}
+                      </div>
                     )}
                   </td>
                   <td className="text-center px-3 py-3">
@@ -283,7 +302,10 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                   </td>
                   <td className="text-right px-3 py-3 text-slate-600 font-mono">
                     {r.duration_seconds !== null
-                      ? `${Math.floor(r.duration_seconds / 60)}m ${r.duration_seconds % 60}s`
+                      ? t("results.duration", {
+                          minutes: Math.floor(r.duration_seconds / 60),
+                          seconds: r.duration_seconds % 60,
+                        })
                       : "—"}
                   </td>
                   <td className="text-right px-4 py-3">
@@ -296,7 +318,7 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-medium cursor-pointer"
                       >
-                        <Eye className="w-3 h-3" /> Ko'rish
+                        <Eye className="w-3 h-3" /> {t("results.viewAttempt")}
                       </button>
                     )}
                   </td>
@@ -315,7 +337,9 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-slate-500">
-                    Savol #{idx + 1} • {q.question_type} • {q.points} ball
+                    {t("results.questions.number", { num: idx + 1 })} •{" "}
+                    {t(`types.${q.question_type}`, { defaultValue: q.question_type })} •{" "}
+                    {t("results.questions.points", { points: q.points })}
                   </div>
                   <div className="text-sm font-medium text-slate-900">{q.text}</div>
                 </div>
@@ -324,13 +348,13 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                   onClick={() => openFixModal(q)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium shrink-0 cursor-pointer"
                 >
-                  <Wrench className="w-3.5 h-3.5" /> Tuzatish &amp; Re-grade
+                  <Wrench className="w-3.5 h-3.5" /> {t("results.questions.fixAndRegrade")}
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
                 <div className="p-2.5 rounded-lg bg-slate-50">
-                  <div className="text-slate-500">To'g'ri javob ulushi</div>
+                  <div className="text-slate-500">{t("results.questions.correctRate")}</div>
                   <div className="font-bold text-slate-900 mt-0.5">
                     {q.correct_rate_pct}% ({q.correct_count}/{q.total_answered})
                   </div>
@@ -342,15 +366,20 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-rose-50/70">
-                  <div className="text-rose-700">Eng ko'p tanlangan xato javob</div>
+                  <div className="text-rose-700">{t("results.questions.mostChosenWrong")}</div>
                   <div className="font-bold text-rose-800 mt-0.5">
                     {q.most_chosen_wrong_option
-                      ? `${q.most_chosen_wrong_option} (${q.most_chosen_wrong_count} marta)`
-                      : "Xato javob yo'q"}
+                      ? t("results.questions.wrongCount", {
+                          option: q.most_chosen_wrong_option,
+                          count: q.most_chosen_wrong_count,
+                        })
+                      : t("results.questions.noWrongAnswers")}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-emerald-50/70">
-                  <div className="text-emerald-700">Joriy to'g'ri javob</div>
+                  <div className="text-emerald-700">
+                    {t("results.questions.currentCorrectAnswer")}
+                  </div>
                   <div className="font-mono font-bold text-emerald-900 mt-0.5 truncate">
                     {JSON.stringify(q.correct_answer_json)}
                   </div>
@@ -366,12 +395,12 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">
-                Savolni tuzatish va barcha urinishlarni qayta baholash
-              </h3>
+              <h3 className="font-bold text-slate-900 text-sm">{t("results.fixModal.title")}</h3>
               <button
                 type="button"
                 onClick={() => setFixingQuestion(null)}
+                title={t("results.fixModal.closeTitle")}
+                aria-label={t("results.fixModal.closeTitle")}
                 className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -381,15 +410,9 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
             <form onSubmit={handleFixAndRegrade} className="space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  Yangi to'g'ri javob (
-                  {fixingQuestion.question_type === "multiple_choice"
-                    ? "vergul bilan: A,C"
-                    : fixingQuestion.question_type === "short_answer"
-                      ? "| bilan ajrating"
-                      : fixingQuestion.question_type === "true_false"
-                        ? "true yoki false"
-                        : "qiymat"}
-                  )
+                  {t("results.fixModal.newAnswerLabel", {
+                    hint: getFixHint(fixingQuestion.question_type),
+                  })}
                 </label>
                 <input
                   required
@@ -400,7 +423,9 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
               </div>
               {fixingQuestion.question_type === "numeric" && (
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Tolerance (±)</label>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    {t("results.fixModal.tolerance")}
+                  </label>
                   <input
                     value={fixTolerance}
                     onChange={(e) => setFixTolerance(e.target.value)}
@@ -409,7 +434,9 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                 </div>
               )}
               <div>
-                <label className="block font-medium text-slate-700 mb-1">Savol balli</label>
+                <label className="block font-medium text-slate-700 mb-1">
+                  {t("results.fixModal.points")}
+                </label>
                 <input
                   type="number"
                   min={0.5}
@@ -422,12 +449,12 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  Sabab (audit jurnaliga yoziladi)
+                  {t("results.fixModal.reasonLabel")}
                 </label>
                 <input
                   value={fixReason}
                   onChange={(e) => setFixReason(e.target.value)}
-                  placeholder="Masalan: B varianti ham to'g'ri ekan"
+                  placeholder={t("results.fixModal.reasonPlaceholder")}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 />
               </div>
@@ -437,14 +464,14 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                   onClick={() => setFixingQuestion(null)}
                   className="px-3.5 py-2 rounded-lg bg-slate-100 text-slate-700 cursor-pointer"
                 >
-                  Bekor
+                  {t("results.fixModal.cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={regrading}
                   className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold disabled:opacity-50 cursor-pointer"
                 >
-                  {regrading ? "Qayta baholanmoqda..." : "Saqlash va qayta baholash"}
+                  {regrading ? t("results.fixModal.regrading") : t("results.fixModal.save")}
                 </button>
               </div>
             </form>
@@ -459,17 +486,27 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-slate-900">
-                  Urinish #{inspectedAttempt.attempt_number} — {inspectedAttempt.scaled_score} /{" "}
-                  {inspectedAttempt.max_score} ({inspectedAttempt.percentage}%)
+                  {t("results.attemptDrawer.title", {
+                    num: inspectedAttempt.attempt_number,
+                    score: inspectedAttempt.scaled_score,
+                    max: inspectedAttempt.max_score,
+                    pct: inspectedAttempt.percentage,
+                  })}
                 </h3>
                 <div className="text-xs text-slate-500">
-                  Tab almashtirish: {inspectedAttempt.tab_switch_count} marta
-                  {inspectedAttempt.auto_submitted ? " • Avto-topshirilgan" : ""}
+                  {t("results.attemptDrawer.tabSwitches", {
+                    count: inspectedAttempt.tab_switch_count,
+                  })}
+                  {inspectedAttempt.auto_submitted
+                    ? ` • ${t("results.attemptDrawer.autoSubmitted")}`
+                    : ""}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedAttempt(null)}
+                title={t("results.attemptDrawer.closeTitle")}
+                aria-label={t("results.attemptDrawer.closeTitle")}
                 className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -487,10 +524,12 @@ export const QuizResultsPanel: React.FC<QuizResultsPanelProps> = ({ assignmentId
                     </span>
                   </div>
                   <div className="text-slate-600">
-                    Talaba javobi: <strong>{JSON.stringify(q.student_answer ?? "—")}</strong>
+                    {t("results.attemptDrawer.studentAnswer")}{" "}
+                    <strong>{JSON.stringify(q.student_answer ?? "—")}</strong>
                   </div>
                   <div className="text-emerald-700">
-                    To'g'ri javob: <strong>{JSON.stringify(q.correct_answer ?? "—")}</strong>
+                    {t("results.attemptDrawer.correctAnswer")}{" "}
+                    <strong>{JSON.stringify(q.correct_answer ?? "—")}</strong>
                   </div>
                 </div>
               ))}

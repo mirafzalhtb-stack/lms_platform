@@ -1,12 +1,15 @@
 import React, { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { KeyRound, Lock, LogOut, ShieldAlert } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { getApiErrorMessage } from "../../api/client";
 import { authApi } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
+import { LanguageSwitcher } from "../../components/ui/LanguageSwitcher";
 
 export const ChangePasswordPage: React.FC = () => {
   const { user, loading, refreshProfile, logout } = useAuth();
+  const { t } = useTranslation(["auth", "common", "nav"]);
   const navigate = useNavigate();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -17,7 +20,7 @@ export const ChangePasswordPage: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-        Yuklanmoqda...
+        {t("common:loading")}
       </div>
     );
   }
@@ -29,11 +32,11 @@ export const ChangePasswordPage: React.FC = () => {
     setError(null);
 
     if (newPassword !== confirmPassword) {
-      setError("Yangi parollar bir-biriga mos kelmadi.");
+      setError(t("auth:changePassword.mismatch"));
       return;
     }
     if (newPassword.length < 8) {
-      setError("Yangi parol kamida 8 ta belgidan iborat bo'lishi kerak.");
+      setError(t("auth:changePassword.minLength"));
       return;
     }
 
@@ -50,7 +53,7 @@ export const ChangePasswordPage: React.FC = () => {
       else if (user.role === "teacher") navigate("/teacher", { replace: true });
       else navigate("/student", { replace: true });
     } catch (err) {
-      setError(getApiErrorMessage(err, "Parolni o'zgartirishda xatolik yuz berdi."));
+      setError(getApiErrorMessage(err, t("auth:changePassword.error")));
     } finally {
       setSubmitting(false);
     }
@@ -59,15 +62,19 @@ export const ChangePasswordPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8 space-y-5">
+        <div className="flex justify-end">
+          <LanguageSwitcher />
+        </div>
+
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
               <KeyRound className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">Parolni o&apos;zgartiring</h1>
+              <h1 className="text-xl font-bold text-slate-900">{t("auth:changePassword.title")}</h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Davom etish uchun boshlang&apos;ich parolingizni yangi parolga almashtirishingiz shart.
+                {t("auth:changePassword.subtitle")}
               </p>
             </div>
           </div>
@@ -75,14 +82,16 @@ export const ChangePasswordPage: React.FC = () => {
             type="button"
             onClick={() => void logout()}
             className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-            title="Chiqish"
+            title={t("nav:logout")}
+            aria-label={t("nav:logout")}
           >
             <LogOut className="w-4 h-4" />
           </button>
         </div>
 
         <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600">
-          Foydalanuvchi: <strong className="text-slate-900">{user.full_name}</strong> ({user.email})
+          {t("auth:changePassword.userLabel")}{" "}
+          <strong className="text-slate-900">{user.full_name}</strong> ({user.email})
         </div>
 
         {error && (
@@ -94,7 +103,9 @@ export const ChangePasswordPage: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Joriy parol</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              {t("auth:changePassword.currentPassword")}
+            </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
               <input
@@ -103,13 +114,15 @@ export const ChangePasswordPage: React.FC = () => {
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                placeholder="Boshlang'ich parolingiz"
+                placeholder={t("auth:changePassword.currentPasswordPlaceholder")}
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Yangi parol</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              {t("auth:changePassword.newPassword")}
+            </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
               <input
@@ -119,14 +132,14 @@ export const ChangePasswordPage: React.FC = () => {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                placeholder="Kamida 8 belgi"
+                placeholder={t("auth:changePassword.newPasswordPlaceholder")}
               />
             </div>
           </div>
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
-              Yangi parolni takrorlang
+              {t("auth:changePassword.confirmPassword")}
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -137,7 +150,7 @@ export const ChangePasswordPage: React.FC = () => {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                placeholder="Yangi parolni qayta kiriting"
+                placeholder={t("auth:changePassword.confirmPasswordPlaceholder")}
               />
             </div>
           </div>
@@ -147,17 +160,17 @@ export const ChangePasswordPage: React.FC = () => {
             disabled={submitting}
             className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-medium text-sm rounded-lg transition cursor-pointer"
           >
-            {submitting ? "Saqlanmoqda..." : "Parolni saqlash"}
+            {submitting ? t("common:saving") : t("auth:changePassword.saveButton")}
           </button>
         </form>
 
         <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 space-y-1">
-          <div className="font-semibold">Yangi parol qoidalari:</div>
+          <div className="font-semibold">{t("auth:changePassword.rulesTitle")}</div>
           <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
-            <li>Kamida 8 ta belgidan iborat bo&apos;lishi kerak</li>
-            <li>Harflar va raqamlar qatnashishi shart</li>
-            <li>Boshlang&apos;ich parol bilan bir xil bo&apos;lmasligi kerak</li>
-            <li>Telefon raqamingizni o&apos;z ichiga olmasligi kerak</li>
+            <li>{t("auth:changePassword.rules.minLength")}</li>
+            <li>{t("auth:changePassword.rules.lettersAndNumbers")}</li>
+            <li>{t("auth:changePassword.rules.notInitial")}</li>
+            <li>{t("auth:changePassword.rules.noPhone")}</li>
           </ul>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   BookCopy,
   FileCode2,
@@ -32,6 +33,7 @@ const ENGLISH_6_LEVELS = [
 export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = ({
   onCoursesChanged,
 }) => {
+  const { t } = useTranslation("admin");
   const { notify } = useToast();
   const [courses, setCourses] = useState<CourseDTO[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
@@ -97,10 +99,10 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
       setCourseTitle("");
       setCourseCode("");
       setSelectedCourseId(created.id);
-      notify("Kurs va level modullari yaratildi.", "success");
+      notify(t("courses.toasts.courseCreated"), "success");
       await loadCourses();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Kurs yaratib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses.toasts.createCourseError")), "error");
     }
   };
 
@@ -111,10 +113,10 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
       const created = await coursesApi.addModule(selectedCourseId, { title: newModTitle.trim() });
       setNewModTitle("");
       setSelectedModuleId(created.id);
-      notify("Yangi level moduli qo'shildi.", "success");
+      notify(t("courses.toasts.moduleAdded"), "success");
       await loadCourses();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Modul qo'shib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses.toasts.addModuleError")), "error");
     }
   };
 
@@ -127,11 +129,11 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
       });
       setNewLessonTitle("");
       setActiveLessonId(created.id);
-      notify("Umumiy darslik yaratildi.", "success");
+      notify(t("courses.toasts.lessonCreated"), "success");
       await loadModuleLessons(selectedModuleId);
       await loadCourses();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Darslik yaratib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses.toasts.createLessonError")), "error");
     }
   };
 
@@ -143,10 +145,10 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
         setProgress(0);
         await lmsApi.uploadMaterial(activeLessonId, f, f.name, setProgress);
       }
-      notify("Umumiy material yuklandi (barcha shu leveldagi guruhlarda ko'rinadi).", "success");
+      notify(t("courses.toasts.materialUploaded"), "success");
       await loadModuleLessons(selectedModuleId);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Yuklashda xato."), "error");
+      notify(getApiErrorMessage(err, t("courses.toasts.uploadError")), "error");
     } finally {
       setUploading(false);
       setProgress(0);
@@ -158,15 +160,15 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
     if (!activeLessonId || !selectedModuleId || !ytUrl.trim()) return;
     try {
       await lmsApi.addYouTubeMaterial(activeLessonId, {
-        title: ytTitle.trim() || "Shared Lesson Video",
+        title: ytTitle.trim() || t("courses.defaultVideoTitle"),
         youtube_url: ytUrl.trim(),
       });
       setYtTitle("");
       setYtUrl("");
-      notify("YouTube video umumiy darsga biriktirildi.", "success");
+      notify(t("courses.toasts.youtubeAdded"), "success");
       await loadModuleLessons(selectedModuleId);
     } catch (err) {
-      notify(getApiErrorMessage(err, "YouTube link xato."), "error");
+      notify(getApiErrorMessage(err, t("courses.toasts.youtubeError")), "error");
     }
   };
 
@@ -179,7 +181,7 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
         >
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-sm text-slate-900 flex items-center gap-2">
-              <BookCopy className="w-4 h-4 text-indigo-600" /> Create Course & Levels
+              <BookCopy className="w-4 h-4 text-indigo-600" /> {t("courses.createHeading")}
             </h2>
             <button
               type="button"
@@ -190,27 +192,27 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
               }}
               className="text-[11px] text-indigo-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <Sparkles className="w-3 h-3" /> 6-Level Preset
+              <Sparkles className="w-3 h-3" /> {t("courses.preset6Levels")}
             </button>
           </div>
 
           <input
             required
-            placeholder="Course title (e.g. General English)"
+            placeholder={t("courses.titlePlaceholder")}
             value={courseTitle}
             onChange={(e) => setCourseTitle(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
           />
           <input
             required
-            placeholder="Short code (e.g. ENG)"
+            placeholder={t("courses.codePlaceholder")}
             value={courseCode}
             onChange={(e) => setCourseCode(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
           />
           <div>
             <label className="block text-xs text-slate-500 mb-1">
-              Initial Level Modules (one per line)
+              {t("courses.initialModulesLabel")}
             </label>
             <textarea
               rows={6}
@@ -223,7 +225,7 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
             type="submit"
             className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium cursor-pointer"
           >
-            Create Course
+            {t("courses.createBtn")}
           </button>
         </form>
 
@@ -256,9 +258,11 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                       setSelectedCourseId(null);
                       setSelectedModuleId(null);
                     }
-                    notify("Kurs o'chirildi.", "success");
+                    notify(t("courses.toasts.courseDeleted"), "success");
                     await loadCourses();
                   }}
+                  title={t("courses.deleteCourseTitle")}
+                  aria-label={t("courses.deleteCourseTitle")}
                   className="opacity-70 hover:opacity-100 cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -266,7 +270,7 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
               </div>
             ))}
             {courses.length === 0 && (
-              <span className="text-xs text-slate-400">Hali kurs yaratilmagan.</span>
+              <span className="text-xs text-slate-400">{t("courses.noCourses")}</span>
             )}
           </div>
 
@@ -274,17 +278,20 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
             <div className="space-y-4 pt-3 border-t border-slate-100">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold text-sm text-slate-900 flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-indigo-600" /> {selectedCourse.title} — Level Modules
+                  <Layers className="w-4 h-4 text-indigo-600" />{" "}
+                  {t("courses.levelModulesHeading", { courseTitle: selectedCourse.title })}
                 </h3>
                 <form onSubmit={handleAddModule} className="flex gap-1.5">
                   <input
-                    placeholder="Add level module..."
+                    placeholder={t("courses.addModulePlaceholder")}
                     value={newModTitle}
                     onChange={(e) => setNewModTitle(e.target.value)}
                     className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
                   />
                   <button
                     type="submit"
+                    title={t("courses.addModuleTitle")}
+                    aria-label={t("courses.addModuleTitle")}
                     className="px-2.5 py-1.5 bg-slate-900 text-white rounded-lg text-xs cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -306,7 +313,7 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                     <div>
                       <div className="text-xs font-semibold text-slate-900">{m.title}</div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        {m.lesson_count} lesson(s) • {m.group_count} group(s)
+                        {t("courses.moduleStats", { lessons: m.lesson_count, groups: m.group_count })}
                       </div>
                     </div>
                     <button
@@ -317,6 +324,8 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                         if (selectedModuleId === m.id) setSelectedModuleId(null);
                         await loadCourses();
                       }}
+                      title={t("courses.deleteModuleTitle")}
+                      aria-label={t("courses.deleteModuleTitle")}
                       className="text-slate-400 hover:text-rose-600 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -333,17 +342,19 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
         <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="space-y-3">
             <h3 className="font-semibold text-sm text-slate-900">
-              Shared Curriculum Lessons (Umumiy darsliklar)
+              {t("courses.sharedLessonsHeading")}
             </h3>
             <form onSubmit={handleCreateSharedLesson} className="flex gap-2">
               <input
-                placeholder="New shared lesson..."
+                placeholder={t("courses.newLessonPlaceholder")}
                 value={newLessonTitle}
                 onChange={(e) => setNewLessonTitle(e.target.value)}
                 className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
               />
               <button
                 type="submit"
+                title={t("courses.addLessonTitle")}
+                aria-label={t("courses.addLessonTitle")}
                 className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
@@ -365,7 +376,9 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                     <div>
                       {idx + 1}. {l.title}
                     </div>
-                    <div className="text-[10px] text-slate-400">{l.materials.length} shared file(s)</div>
+                    <div className="text-[10px] text-slate-400">
+                      {t("courses.sharedFilesCount", { count: l.materials.length })}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -375,6 +388,8 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                       await loadModuleLessons(selectedModuleId);
                       await loadCourses();
                     }}
+                    title={t("courses.deleteLessonTitle")}
+                    aria-label={t("courses.deleteLessonTitle")}
                     className="text-slate-400 hover:text-rose-600 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -383,7 +398,7 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
               ))}
               {moduleLessons.length === 0 && (
                 <p className="text-xs text-slate-400 py-4 text-center">
-                  No shared lessons in this level yet.
+                  {t("courses.noSharedLessons")}
                 </p>
               )}
             </div>
@@ -393,25 +408,25 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
             {activeLesson ? (
               <>
                 <div className="text-sm font-semibold text-slate-900">
-                  Shared Materials for: {activeLesson.title}
+                  {t("courses.sharedMaterialsFor", { lessonTitle: activeLesson.title })}
                 </div>
                 <FileDropzone
                   accept=".html,.htm,.pdf,.docx,.jpg,.jpeg,.png,.mp4,.webm"
                   multiple
                   uploading={uploading}
                   progress={progress}
-                  helperText="Uploaded files here automatically appear in ALL groups linked to this level module."
+                  helperText={t("courses.dropzoneHelper")}
                   onFilesSelected={(files) => void handleUploadSharedFiles(files)}
                 />
                 <form onSubmit={handleAddSharedYouTube} className="flex flex-wrap gap-2">
                   <input
-                    placeholder="Video title"
+                    placeholder={t("courses.videoTitlePlaceholder")}
                     value={ytTitle}
                     onChange={(e) => setYtTitle(e.target.value)}
                     className="flex-1 min-w-[140px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
                   />
                   <input
-                    placeholder="https://youtube.com/watch?v=..."
+                    placeholder={t("courses.youtubeUrlPlaceholder")}
                     value={ytUrl}
                     onChange={(e) => setYtUrl(e.target.value)}
                     className="flex-[2] min-w-[200px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
@@ -420,7 +435,7 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                     type="submit"
                     className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Youtube className="w-3.5 h-3.5" /> Add YouTube
+                    <Youtube className="w-3.5 h-3.5" /> {t("courses.addYoutubeBtn")}
                   </button>
                 </form>
 
@@ -443,6 +458,8 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                           await lmsApi.deleteMaterial(m.id);
                           await loadModuleLessons(selectedModuleId);
                         }}
+                        title={t("courses.deleteMaterialTitle")}
+                        aria-label={t("courses.deleteMaterialTitle")}
                         className="text-slate-400 hover:text-rose-600 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -450,13 +467,15 @@ export const CoursesManagerPanel: React.FC<{ onCoursesChanged?: () => void }> = 
                     </div>
                   ))}
                   {activeLesson.materials.length === 0 && (
-                    <div className="p-4 text-center text-xs text-slate-400">No shared materials yet.</div>
+                    <div className="p-4 text-center text-xs text-slate-400">
+                      {t("courses.noSharedMaterials")}
+                    </div>
                   )}
                 </div>
               </>
             ) : (
               <div className="p-8 text-center text-xs text-slate-400 border border-dashed border-slate-300 rounded-xl">
-                Create or select a shared lesson on the left to attach common curriculum files.
+                {t("courses.selectLessonPrompt")}
               </div>
             )}
           </div>

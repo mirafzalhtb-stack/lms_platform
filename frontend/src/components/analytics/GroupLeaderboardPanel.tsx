@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { Award, Medal, Sparkles, Trophy } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { centerApi, type GroupLeaderboardResponse } from "../../api/endpoints";
+import { formatNumber } from "../../core/format";
 
 export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }) => {
+  const { t } = useTranslation("leaderboard");
   const [data, setData] = useState<GroupLeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -19,7 +22,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
   if (loading) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-400">
-        Guruh reytingi yuklanmoqda...
+        {t("loading")}
       </div>
     );
   }
@@ -27,7 +30,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
   if (!data) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
-        Reyting ma&apos;lumotlari topilmadi.
+        {t("notFound")}
       </div>
     );
   }
@@ -37,17 +40,17 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
     {
       ring: "border-amber-300 bg-gradient-to-b from-amber-50 to-white",
       badge: "bg-amber-400 text-amber-950",
-      label: "1-o'rin",
+      label: t("place", { rank: 1 }),
     },
     {
       ring: "border-slate-300 bg-gradient-to-b from-slate-50 to-white",
       badge: "bg-slate-300 text-slate-900",
-      label: "2-o'rin",
+      label: t("place", { rank: 2 }),
     },
     {
       ring: "border-orange-300 bg-gradient-to-b from-orange-50 to-white",
       badge: "bg-orange-300 text-orange-950",
-      label: "3-o'rin",
+      label: t("place", { rank: 3 }),
     },
   ];
 
@@ -60,17 +63,20 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
             <Trophy className="w-6 h-6 text-amber-300" />
           </div>
           <div>
-            <h2 className="text-lg font-bold">{data.group.name} — Guruh Reytingi</h2>
+            <h2 className="text-lg font-bold">{t("title", { groupName: data.group.name })}</h2>
             <p className="text-xs text-white/85">
-              Umumiy ball = Vazifalar bali + Darsdagi faollik ballari • Jami {data.total_students} talaba
+              {t("subtitle", { count: data.total_students })}
             </p>
           </div>
         </div>
         {data.my_rank !== null && (
           <div className="px-4 py-2 rounded-xl bg-white/15 backdrop-blur-xs border border-white/25 text-right">
-            <div className="text-[11px] text-white/80">Sizning o&apos;rningiz</div>
+            <div className="text-[11px] text-white/80">{t("yourRank")}</div>
             <div className="text-lg font-extrabold">
-              #{data.my_rank} <span className="text-sm font-medium text-amber-200">({data.my_points} ball)</span>
+              #{data.my_rank}{" "}
+              <span className="text-sm font-medium text-amber-200">
+                ({t("points", { value: formatNumber(data.my_points) })})
+              </span>
             </div>
           </div>
         )}
@@ -98,17 +104,22 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                   {st.full_name}
                   {st.is_me && (
                     <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-indigo-600 text-white">
-                      Siz
+                      {t("you")}
                     </span>
                   )}
                 </div>
-                <div className="text-xl font-extrabold text-indigo-700">{st.total_points} ball</div>
+                <div className="text-xl font-extrabold text-indigo-700">
+                  {t("points", { value: formatNumber(st.total_points) })}
+                </div>
                 {st.assignment_points !== undefined && (
                   <div className="text-[11px] text-slate-500">
-                    Vazifa: {st.assignment_points} • Faollik: {st.activity_points ?? 0}
+                    {t("podiumBreakdown", {
+                      assignments: formatNumber(st.assignment_points),
+                      activity: formatNumber(st.activity_points ?? 0),
+                    })}
                     {st.attendance_rate_pct !== null &&
                       st.attendance_rate_pct !== undefined &&
-                      ` • Davomat: ${st.attendance_rate_pct}%`}
+                      t("podiumAttendance", { rate: st.attendance_rate_pct })}
                   </div>
                 )}
               </div>
@@ -123,16 +134,16 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3 w-16">O&apos;rin</th>
-                <th className="px-4 py-3">Talaba</th>
-                <th className="px-4 py-3 text-center">Vazifalar</th>
+                <th className="px-4 py-3 w-16">{t("columns.rank")}</th>
+                <th className="px-4 py-3">{t("columns.student")}</th>
+                <th className="px-4 py-3 text-center">{t("columns.assignments")}</th>
                 <th className="px-4 py-3 text-center">
                   <span className="inline-flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Dars faolligi
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> {t("columns.activity")}
                   </span>
                 </th>
-                <th className="px-4 py-3 text-center">Davomat</th>
-                <th className="px-4 py-3 text-right">Umumiy ball</th>
+                <th className="px-4 py-3 text-center">{t("columns.attendance")}</th>
+                <th className="px-4 py-3 text-right">{t("columns.totalPoints")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -167,7 +178,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                       <span>{st.full_name}</span>
                       {st.is_me && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-600 text-white font-semibold">
-                          Siz
+                          {t("you")}
                         </span>
                       )}
                     </div>
@@ -175,9 +186,14 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                   <td className="px-4 py-3 text-center">
                     {st.assignment_points !== undefined ? (
                       <>
-                        <span className="font-semibold text-slate-800">{st.assignment_points} ball</span>
+                        <span className="font-semibold text-slate-800">
+                          {t("points", { value: formatNumber(st.assignment_points) })}
+                        </span>
                         <div className="text-[10px] text-slate-400">
-                          {st.assignments_completed ?? 0}/{st.assignments_total ?? 0} bajarilgan
+                          {t("completedCount", {
+                            completed: st.assignments_completed ?? 0,
+                            total: st.assignments_total ?? 0,
+                          })}
                         </div>
                       </>
                     ) : (
@@ -187,9 +203,13 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                   <td className="px-4 py-3 text-center">
                     {st.activity_points !== undefined ? (
                       <>
-                        <span className="font-semibold text-amber-700">{st.activity_points} ball</span>
+                        <span className="font-semibold text-amber-700">
+                          {t("points", { value: formatNumber(st.activity_points) })}
+                        </span>
                         {st.avg_activity_score !== null && st.avg_activity_score !== undefined && (
-                          <div className="text-[10px] text-slate-400">o&apos;rtacha {st.avg_activity_score}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {t("average", { value: st.avg_activity_score })}
+                          </div>
                         )}
                       </>
                     ) : (
@@ -215,7 +235,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                   </td>
                   <td className="px-4 py-3 text-right">
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-bold text-xs">
-                      <Award className="w-3.5 h-3.5" /> {st.total_points}
+                      <Award className="w-3.5 h-3.5" /> {formatNumber(st.total_points)}
                     </span>
                   </td>
                 </tr>
@@ -223,7 +243,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
               {data.leaderboard.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
-                    Guruhda hali talabalar yo&apos;q.
+                    {t("empty")}
                   </td>
                 </tr>
               )}

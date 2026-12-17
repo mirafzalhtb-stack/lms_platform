@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, BarChart3, Download, Trophy, Users } from "lucide-react";
 import {
   centerApi,
   type GroupGradebookResponse,
   type PerformanceOverviewResponse,
 } from "../../api/endpoints";
+import { formatNumber } from "../../core/format";
 
 export const PerformanceAnalyticsPage: React.FC = () => {
+  const { t } = useTranslation("center");
   const [overview, setOverview] = useState<PerformanceOverviewResponse | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const [gradebook, setGradebook] = useState<GroupGradebookResponse | null>(null);
@@ -33,15 +36,17 @@ export const PerformanceAnalyticsPage: React.FC = () => {
     if (!gradebook) return;
     const esc = (v: string | number | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const headers = [
-      "O'rin",
-      "F.I.Sh",
-      "Email",
-      ...gradebook.assignments.map((a) => `${a.title} (max ${a.max_score})`),
-      "Vazifalar jami",
-      "Faollik ballari",
-      "Umumiy ball",
-      "Davomat %",
-      "Xavf holati",
+      t("analytics.gradebook.csv.rank"),
+      t("analytics.gradebook.csv.fullName"),
+      t("analytics.gradebook.csv.email"),
+      ...gradebook.assignments.map((a) =>
+        t("analytics.gradebook.csv.assignmentHeader", { title: a.title, max: a.max_score })
+      ),
+      t("analytics.gradebook.csv.assignmentsTotal"),
+      t("analytics.gradebook.csv.activityPoints"),
+      t("analytics.gradebook.csv.totalPoints"),
+      t("analytics.gradebook.csv.attendancePct"),
+      t("analytics.gradebook.csv.riskStatus"),
     ];
     const rows = gradebook.students.map((s) => [
       s.rank,
@@ -51,7 +56,9 @@ export const PerformanceAnalyticsPage: React.FC = () => {
         const confirmed = s.assignment_scores[a.id];
         if (confirmed !== null && confirmed !== undefined) return confirmed;
         const pending = s.pending_confirmations?.[a.id];
-        return pending ? `pending confirmation (${pending.provisional_score})` : "";
+        return pending
+          ? t("analytics.gradebook.csv.pendingCell", { score: pending.provisional_score })
+          : "";
       }),
       s.assignment_points,
       s.activity_points,
@@ -64,7 +71,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `qaydnoma-${gradebook.group.code}.csv`;
+    a.download = `gradebook-${gradebook.group.code}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -72,7 +79,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
   };
 
   if (loading || !overview) {
-    return <div className="p-10 text-center text-sm text-slate-400">Hisobotlar yuklanmoqda...</div>;
+    return <div className="p-10 text-center text-sm text-slate-400">{t("analytics.loading")}</div>;
   }
 
   return (
@@ -80,32 +87,36 @@ export const PerformanceAnalyticsPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <BarChart3 className="w-6 h-6 text-indigo-600" />
-          Talabalar ko&apos;rsatkichi va Nazorat qaydnomasi
+          {t("analytics.title")}
         </h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Xavf ostidagi talabalar (At-risk), top reyting va guruhlar bo&apos;yicha umumiy qaydnoma.
-        </p>
+        <p className="text-xs text-slate-500 mt-0.5">{t("analytics.subtitle")}</p>
       </div>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Faol guruhlar</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{overview.summary.total_groups}</div>
+          <div className="text-xs text-slate-500">{t("analytics.kpi.activeGroups")}</div>
+          <div className="text-2xl font-bold text-slate-900 mt-1">
+            {formatNumber(overview.summary.total_groups)}
+          </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jami yozilishlar</div>
-          <div className="text-2xl font-bold text-indigo-700 mt-1">{overview.summary.total_enrollments}</div>
+          <div className="text-xs text-slate-500">{t("analytics.kpi.totalEnrollments")}</div>
+          <div className="text-2xl font-bold text-indigo-700 mt-1">
+            {formatNumber(overview.summary.total_enrollments)}
+          </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">O&apos;rtacha davomat</div>
+          <div className="text-xs text-slate-500">{t("analytics.kpi.avgAttendance")}</div>
           <div className="text-2xl font-bold text-emerald-700 mt-1">
             {overview.summary.avg_attendance_pct !== null ? `${overview.summary.avg_attendance_pct}%` : "—"}
           </div>
         </div>
         <div className="bg-white border border-rose-200 rounded-xl p-4 bg-rose-50/40">
-          <div className="text-xs text-rose-700 font-medium">Xavf ostidagi talabalar</div>
-          <div className="text-2xl font-bold text-rose-700 mt-1">{overview.summary.at_risk_count}</div>
+          <div className="text-xs text-rose-700 font-medium">{t("analytics.kpi.atRiskStudents")}</div>
+          <div className="text-2xl font-bold text-rose-700 mt-1">
+            {formatNumber(overview.summary.at_risk_count)}
+          </div>
         </div>
       </div>
 
@@ -114,7 +125,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
         <div className="bg-white border border-rose-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-rose-200 bg-rose-50/60 font-semibold text-sm text-rose-900 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-rose-600" />
-            E&apos;tibor talab qiluvchi talabalar ({overview.at_risk_students.length})
+            {t("analytics.atRisk.heading", { count: overview.at_risk_students.length })}
           </div>
           <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
             {overview.at_risk_students.map((st) => (
@@ -139,7 +150,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
             ))}
             {overview.at_risk_students.length === 0 && (
               <div className="p-8 text-center text-xs text-emerald-700">
-                Hozircha xavf ostidagi talabalar aniqlanmadi!
+                {t("analytics.atRisk.empty")}
               </div>
             )}
           </div>
@@ -148,7 +159,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 bg-amber-50/50 font-semibold text-sm text-slate-900 flex items-center gap-2">
             <Trophy className="w-4 h-4 text-amber-500" />
-            Eng faol talabalar (Top {overview.top_students.length})
+            {t("analytics.top.heading", { count: overview.top_students.length })}
           </div>
           <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
             {overview.top_students.map((st, idx) => (
@@ -166,12 +177,12 @@ export const PerformanceAnalyticsPage: React.FC = () => {
                   </div>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold shrink-0">
-                  {st.total_points} ball
+                  {t("analytics.top.points", { count: formatNumber(st.total_points) })}
                 </span>
               </div>
             ))}
             {overview.top_students.length === 0 && (
-              <div className="p-8 text-center text-xs text-slate-400">Hali baholangan natijalar yo&apos;q.</div>
+              <div className="p-8 text-center text-xs text-slate-400">{t("analytics.top.empty")}</div>
             )}
           </div>
         </div>
@@ -182,7 +193,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
             <Users className="w-4 h-4 text-indigo-600" />
-            Guruh nazorat qaydnomasi (Gradebook)
+            {t("analytics.gradebook.heading")}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -192,7 +203,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
             >
               {overview.groups.map((g) => (
                 <option key={g.group_id} value={g.group_id}>
-                  {g.group_name} ({g.student_count} talaba)
+                  {t("analytics.gradebook.groupOption", { name: g.group_name, count: g.student_count })}
                 </option>
               ))}
             </select>
@@ -202,7 +213,7 @@ export const PerformanceAnalyticsPage: React.FC = () => {
               onClick={handleExportGradebookCsv}
               className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" /> Excel (CSV)
+              <Download className="w-3.5 h-3.5" /> {t("analytics.gradebook.exportCsv")}
             </button>
           </div>
         </div>
@@ -212,19 +223,21 @@ export const PerformanceAnalyticsPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th className="px-3 py-2.5 w-12">O&apos;rin</th>
-                  <th className="px-3 py-2.5 min-w-[160px]">Talaba</th>
+                  <th className="px-3 py-2.5 w-12">{t("analytics.gradebook.colRank")}</th>
+                  <th className="px-3 py-2.5 min-w-[160px]">{t("analytics.gradebook.colStudent")}</th>
                   {gradebook.assignments.map((a) => (
                     <th key={a.id} className="px-3 py-2.5 text-center whitespace-nowrap">
                       <div className="max-w-[110px] truncate" title={a.title}>
                         {a.title}
                       </div>
-                      <div className="text-[10px] font-normal text-slate-400">max {a.max_score}</div>
+                      <div className="text-[10px] font-normal text-slate-400">
+                        {t("analytics.gradebook.maxScore", { score: a.max_score })}
+                      </div>
                     </th>
                   ))}
-                  <th className="px-3 py-2.5 text-center">Faollik</th>
-                  <th className="px-3 py-2.5 text-center">Davomat</th>
-                  <th className="px-3 py-2.5 text-right">Jami ball</th>
+                  <th className="px-3 py-2.5 text-center">{t("analytics.gradebook.colActivity")}</th>
+                  <th className="px-3 py-2.5 text-center">{t("analytics.gradebook.colAttendance")}</th>
+                  <th className="px-3 py-2.5 text-right">{t("analytics.gradebook.colTotal")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -249,11 +262,11 @@ export const PerformanceAnalyticsPage: React.FC = () => {
                           ) : pending ? (
                             <span
                               className="inline-flex flex-col items-center px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold"
-                              title="pending confirmation (auto_client_reported)"
+                              title={t("analytics.gradebook.pendingConfirmationTitle")}
                             >
                               <span>{pending.provisional_score}</span>
                               <span className="text-[9px] font-medium text-amber-600">
-                                pending confirmation
+                                {t("analytics.gradebook.pendingConfirmation")}
                               </span>
                             </span>
                           ) : (
@@ -263,13 +276,13 @@ export const PerformanceAnalyticsPage: React.FC = () => {
                       );
                     })}
                     <td className="px-3 py-2.5 text-center font-medium text-amber-700">
-                      {s.activity_points}
+                      {formatNumber(s.activity_points)}
                     </td>
                     <td className="px-3 py-2.5 text-center">
                       {s.attendance_rate_pct !== null ? `${s.attendance_rate_pct}%` : "—"}
                     </td>
                     <td className="px-3 py-2.5 text-right font-bold text-indigo-700">
-                      {s.total_points}
+                      {formatNumber(s.total_points)}
                     </td>
                   </tr>
                 ))}

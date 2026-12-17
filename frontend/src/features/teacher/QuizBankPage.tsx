@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Database,
   Download,
@@ -20,41 +21,50 @@ import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
 import type { QuizDifficulty, QuizQuestionType } from "../../types/lms";
 
-const TYPE_LABELS: Record<QuizQuestionType, string> = {
-  single_choice: "Yagona tanlov",
-  multiple_choice: "Ko'p tanlov",
-  true_false: "To'g'ri / Noto'g'ri",
-  short_answer: "Qisqa javob",
-  numeric: "Sonli javob",
-};
+const QUESTION_TYPES: QuizQuestionType[] = [
+  "single_choice",
+  "multiple_choice",
+  "true_false",
+  "short_answer",
+  "numeric",
+];
 
-const DIFF_LABELS: Record<QuizDifficulty, { label: string; cls: string }> = {
-  easy: { label: "Oson", cls: "bg-emerald-50 text-emerald-700" },
-  medium: { label: "O'rtacha", cls: "bg-amber-50 text-amber-700" },
-  hard: { label: "Qiyin", cls: "bg-rose-50 text-rose-700" },
+const DIFF_STYLES: Record<QuizDifficulty, string> = {
+  easy: "bg-emerald-50 text-emerald-700",
+  medium: "bg-amber-50 text-amber-700",
+  hard: "bg-rose-50 text-rose-700",
 };
-
-function formatCorrectSummary(q: QuizQuestionItem): string {
-  const ca = q.correct_answer_json || {};
-  if (q.question_type === "single_choice") return `Javob: ${String(ca.key ?? "")}`;
-  if (q.question_type === "multiple_choice") {
-    return `Javoblar: ${Array.isArray(ca.keys) ? ca.keys.join(", ") : ""}`;
-  }
-  if (q.question_type === "true_false") return ca.value ? "To'g'ri (True)" : "Noto'g'ri (False)";
-  if (q.question_type === "short_answer") {
-    return `Qabul qilinadi: ${Array.isArray(ca.accepted) ? ca.accepted.join(" | ") : ""}`;
-  }
-  if (q.question_type === "numeric") {
-    const tol = Number(ca.tolerance ?? 0);
-    return `${String(ca.value ?? "")}${tol > 0 ? ` (±${tol})` : ""}`;
-  }
-  return "";
-}
 
 export const QuizBankPage: React.FC = () => {
+  const { t } = useTranslation("quiz");
   const { user } = useAuth();
   const { notify } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const formatCorrectSummary = (q: QuizQuestionItem): string => {
+    const ca = q.correct_answer_json || {};
+    if (q.question_type === "single_choice") {
+      return t("bank.correctSummary.single", { value: String(ca.key ?? "") });
+    }
+    if (q.question_type === "multiple_choice") {
+      return t("bank.correctSummary.multiple", {
+        values: Array.isArray(ca.keys) ? ca.keys.join(", ") : "",
+      });
+    }
+    if (q.question_type === "true_false") {
+      return ca.value ? t("bank.correctSummary.trueLabel") : t("bank.correctSummary.falseLabel");
+    }
+    if (q.question_type === "short_answer") {
+      return t("bank.correctSummary.shortAnswer", {
+        values: Array.isArray(ca.accepted) ? ca.accepted.join(" | ") : "",
+      });
+    }
+    if (q.question_type === "numeric") {
+      const tol = Number(ca.tolerance ?? 0);
+      return `${String(ca.value ?? "")}${tol > 0 ? ` (±${tol})` : ""}`;
+    }
+    return "";
+  };
 
   const [questions, setQuestions] = useState<QuizQuestionItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,12 +82,12 @@ export const QuizBankPage: React.FC = () => {
   // Modal state
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [subject, setSubject] = useState("General");
+  const [subject, setSubject] = useState(() => t("bank.defaultSubject"));
   const [topic, setTopic] = useState("");
   const [difficulty, setDifficulty] = useState<QuizDifficulty>("medium");
   const [questionType, setQuestionType] = useState<QuizQuestionType>("single_choice");
   const [text, setText] = useState("");
-  const [optionsText, setOptionsText] = useState("A: Variant 1\nB: Variant 2\nC: Variant 3\nD: Variant 4");
+  const [optionsText, setOptionsText] = useState(() => t("bank.defaultOptions"));
   const [correctSingle, setCorrectSingle] = useState("A");
   const [correctMulti, setCorrectMulti] = useState("A,B");
   const [correctBool, setCorrectBool] = useState(true);
@@ -102,7 +112,7 @@ export const QuizBankPage: React.FC = () => {
       });
       setQuestions(data);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Savollar bankini yuklab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("bank.toast.loadError")), "error");
     } finally {
       setLoading(false);
     }
@@ -119,12 +129,12 @@ export const QuizBankPage: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingId(null);
-    setSubject("General");
+    setSubject(t("bank.defaultSubject"));
     setTopic("");
     setDifficulty("medium");
     setQuestionType("single_choice");
     setText("");
-    setOptionsText("A: Variant 1\nB: Variant 2\nC: Variant 3\nD: Variant 4");
+    setOptionsText(t("bank.defaultOptions"));
     setCorrectSingle("A");
     setCorrectMulti("A,B");
     setCorrectBool(true);
@@ -146,7 +156,7 @@ export const QuizBankPage: React.FC = () => {
     setText(q.text);
     setOptionsText(
       (q.options_json || []).map((o) => `${o.key}: ${o.label}`).join("\n") ||
-        "A: Variant 1\nB: Variant 2"
+        t("bank.defaultOptionsShort")
     );
     const ca = q.correct_answer_json || {};
     setCorrectSingle(String(ca.key ?? "A"));
@@ -206,7 +216,7 @@ export const QuizBankPage: React.FC = () => {
     setSaving(true);
     try {
       const payload = {
-        subject: subject.trim() || "General",
+        subject: subject.trim() || t("bank.defaultSubject"),
         topic: topic.trim(),
         difficulty,
         question_type: questionType,
@@ -219,28 +229,28 @@ export const QuizBankPage: React.FC = () => {
       };
       if (editingId) {
         await quizApi.updateQuestion(editingId, payload);
-        notify("Savol yangilandi.", "success");
+        notify(t("bank.toast.updated"), "success");
       } else {
         await quizApi.createQuestion(payload);
-        notify("Savol bankga qo'shildi.", "success");
+        notify(t("bank.toast.created"), "success");
       }
       setShowModal(false);
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Savolni saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("bank.toast.saveError")), "error");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (q: QuizQuestionItem) => {
-    if (!window.confirm("Savolni o'chirishga ishonchingiz komilmi?")) return;
+    if (!window.confirm(t("bank.confirmDelete"))) return;
     try {
       await quizApi.deleteQuestion(q.id);
-      notify("Savol o'chirildi.", "success");
+      notify(t("bank.toast.deleted"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Savolni o'chirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("bank.toast.deleteError")), "error");
     }
   };
 
@@ -251,13 +261,13 @@ export const QuizBankPage: React.FC = () => {
     setImportErrors([]);
     try {
       const res = await quizApi.importXlsx(file);
-      notify(`${res.created} ta savol muvaffaqiyatli import qilindi.`, "success");
+      notify(t("bank.toast.imported", { count: res.created }), "success");
       if (res.errors.length > 0) {
         setImportErrors(res.errors);
       }
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "XLSX importda xatolik yuz berdi."), "error");
+      notify(getApiErrorMessage(err, t("bank.toast.importError")), "error");
     } finally {
       setImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -270,11 +280,9 @@ export const QuizBankPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
             <Database className="w-6 h-6 text-indigo-600" />
-            Savollar banki (Test / Quiz)
+            {t("bank.title")}
           </h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Barcha testlar uchun qayta ishlatiladigan savollar bazasi, XLSX import va eksport.
-          </p>
+          <p className="text-sm text-slate-500 mt-0.5">{t("bank.subtitle")}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -284,7 +292,7 @@ export const QuizBankPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            Shablon XLSX
+            {t("bank.templateXlsx")}
           </button>
           <input
             ref={fileInputRef}
@@ -300,7 +308,7 @@ export const QuizBankPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 disabled:opacity-50 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
-            {importing ? "Yuklanmoqda..." : "XLSX Import"}
+            {importing ? t("bank.importing") : t("bank.importXlsx")}
           </button>
           <button
             type="button"
@@ -314,7 +322,7 @@ export const QuizBankPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Eksport
+            {t("bank.export")}
           </button>
           <button
             type="button"
@@ -322,17 +330,17 @@ export const QuizBankPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            Yangi savol
+            {t("bank.newQuestion")}
           </button>
         </div>
       </div>
 
       {importErrors.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 space-y-1">
-          <div className="font-semibold">Import jarayonida ba'zi qatorlarda xatolik topildi:</div>
+          <div className="font-semibold">{t("bank.importErrorsTitle")}</div>
           {importErrors.slice(0, 10).map((err, i) => (
             <div key={i}>
-              Qator #{err.row}: {err.error}
+              {t("bank.importErrorRow", { row: err.row, error: err.error })}
             </div>
           ))}
         </div>
@@ -350,7 +358,7 @@ export const QuizBankPage: React.FC = () => {
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Savol matni, fan yoki mavzu..."
+            placeholder={t("bank.filters.searchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-xs"
@@ -361,7 +369,7 @@ export const QuizBankPage: React.FC = () => {
           onChange={(e) => setFilterSubject(e.target.value)}
           className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
         >
-          <option value="">Barcha fanlar</option>
+          <option value="">{t("bank.filters.allSubjects")}</option>
           {subjects.map((s) => (
             <option key={s} value={s}>
               {s}
@@ -373,20 +381,20 @@ export const QuizBankPage: React.FC = () => {
           onChange={(e) => setFilterDifficulty(e.target.value)}
           className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
         >
-          <option value="">Barcha qiyinlik</option>
-          <option value="easy">Oson</option>
-          <option value="medium">O'rtacha</option>
-          <option value="hard">Qiyin</option>
+          <option value="">{t("bank.filters.allDifficulties")}</option>
+          <option value="easy">{t("difficulty.easy")}</option>
+          <option value="medium">{t("difficulty.medium")}</option>
+          <option value="hard">{t("difficulty.hard")}</option>
         </select>
         <select
           value={filterType}
           onChange={(e) => setFilterType(e.target.value)}
           className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
         >
-          <option value="">Barcha turlar</option>
-          {Object.entries(TYPE_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
+          <option value="">{t("bank.filters.allTypes")}</option>
+          {QUESTION_TYPES.map((qt) => (
+            <option key={qt} value={qt}>
+              {t(`types.${qt}`)}
             </option>
           ))}
         </select>
@@ -397,13 +405,13 @@ export const QuizBankPage: React.FC = () => {
               checked={mineOnly}
               onChange={(e) => setMineOnly(e.target.checked)}
             />
-            Faqat meniki
+            {t("bank.filters.mineOnly")}
           </label>
           <button
             type="submit"
             className="ml-auto px-3 py-2 bg-slate-900 text-white rounded-lg text-xs font-medium cursor-pointer"
           >
-            Qidirish
+            {t("bank.filters.searchButton")}
           </button>
         </div>
       </form>
@@ -411,38 +419,38 @@ export const QuizBankPage: React.FC = () => {
       {/* Questions List */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 text-xs font-semibold text-slate-600">
-          Jami savollar: {questions.length} ta
+          {t("bank.totalQuestions", { count: questions.length })}
         </div>
         {loading ? (
-          <div className="p-10 text-center text-sm text-slate-400">Yuklanmoqda...</div>
+          <div className="p-10 text-center text-sm text-slate-400">{t("bank.loading")}</div>
         ) : questions.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-400">
-            Savollar topilmadi. Yangi savol qo'shing yoki XLSX orqali import qiling.
-          </div>
+          <div className="p-10 text-center text-sm text-slate-400">{t("bank.empty")}</div>
         ) : (
           <div className="divide-y divide-slate-100">
             {questions.map((q) => {
               const canEdit = user?.role === "super_admin" || q.owner_id === user?.id;
-              const diff = DIFF_LABELS[q.difficulty] ?? DIFF_LABELS.medium;
+              const diffCls = DIFF_STYLES[q.difficulty] ?? DIFF_STYLES.medium;
               return (
                 <div key={q.id} className="p-4 hover:bg-slate-50/70 space-y-2">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
-                          {TYPE_LABELS[q.question_type]}
+                          {t(`types.${q.question_type}`, { defaultValue: q.question_type })}
                         </span>
-                        <span className={`px-2 py-0.5 rounded font-medium ${diff.cls}`}>
-                          {diff.label}
+                        <span className={`px-2 py-0.5 rounded font-medium ${diffCls}`}>
+                          {t(`difficulty.${q.difficulty}`, { defaultValue: q.difficulty })}
                         </span>
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                           {q.subject}
                           {q.topic ? ` • ${q.topic}` : ""}
                         </span>
-                        <span className="text-slate-500 font-semibold">{q.points} ball</span>
+                        <span className="text-slate-500 font-semibold">
+                          {t("bank.points", { points: q.points })}
+                        </span>
                         {q.is_shared && (
                           <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">
-                            Umumiy
+                            {t("bank.sharedBadge")}
                           </span>
                         )}
                       </div>
@@ -456,7 +464,8 @@ export const QuizBankPage: React.FC = () => {
                           type="button"
                           onClick={() => openEditModal(q)}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
-                          title="Tahrirlash"
+                          title={t("bank.editTitle")}
+                          aria-label={t("bank.editTitle")}
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -464,7 +473,8 @@ export const QuizBankPage: React.FC = () => {
                           type="button"
                           onClick={() => void handleDelete(q)}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="O'chirish"
+                          title={t("bank.deleteTitle")}
+                          aria-label={t("bank.deleteTitle")}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -486,7 +496,9 @@ export const QuizBankPage: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-3 text-xs">
                     <span className="font-medium text-emerald-700">{formatCorrectSummary(q)}</span>
                     {q.explanation && (
-                      <span className="text-slate-500 italic">Izoh: {q.explanation}</span>
+                      <span className="text-slate-500 italic">
+                        {t("bank.explanation", { text: q.explanation })}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -502,11 +514,13 @@ export const QuizBankPage: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="font-bold text-slate-900">
-                {editingId ? "Savolni tahrirlash" : "Yangi test savoli yaratish"}
+                {editingId ? t("bank.modal.editTitle") : t("bank.modal.createTitle")}
               </h2>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
+                title={t("bank.modal.closeTitle")}
+                aria-label={t("bank.modal.closeTitle")}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -515,55 +529,65 @@ export const QuizBankPage: React.FC = () => {
             <form onSubmit={handleSave} className="p-6 space-y-4 text-sm">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Fan</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {t("bank.modal.subject")}
+                  </label>
                   <input
                     required
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
-                    placeholder="Python / English / Math"
+                    placeholder={t("bank.modal.subjectPlaceholder")}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Mavzu</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {t("bank.modal.topic")}
+                  </label>
                   <input
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    placeholder="Loops / Tenses"
+                    placeholder={t("bank.modal.topicPlaceholder")}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Qiyinlik</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {t("bank.modal.difficulty")}
+                  </label>
                   <select
                     value={difficulty}
                     onChange={(e) => setDifficulty(e.target.value as QuizDifficulty)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
                   >
-                    <option value="easy">Oson</option>
-                    <option value="medium">O'rtacha</option>
-                    <option value="hard">Qiyin</option>
+                    <option value="easy">{t("difficulty.easy")}</option>
+                    <option value="medium">{t("difficulty.medium")}</option>
+                    <option value="hard">{t("difficulty.hard")}</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Savol turi</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {t("bank.modal.questionType")}
+                  </label>
                   <select
                     value={questionType}
                     onChange={(e) => setQuestionType(e.target.value as QuizQuestionType)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
                   >
-                    {Object.entries(TYPE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
+                    {QUESTION_TYPES.map((qt) => (
+                      <option key={qt} value={qt}>
+                        {t(`types.${qt}`)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Ball</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {t("bank.modal.points")}
+                  </label>
                   <input
                     type="number"
                     min={0.5}
@@ -577,13 +601,15 @@ export const QuizBankPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Savol matni</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {t("bank.modal.questionText")}
+                </label>
                 <textarea
                   required
                   rows={3}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Savol matnini kiriting..."
+                  placeholder={t("bank.modal.questionTextPlaceholder")}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                 />
               </div>
@@ -591,7 +617,7 @@ export const QuizBankPage: React.FC = () => {
               {(questionType === "single_choice" || questionType === "multiple_choice") && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Variantlar (har bir qatorda A: matn)
+                    {t("bank.modal.optionsLabel")}
                   </label>
                   <textarea
                     required
@@ -606,7 +632,7 @@ export const QuizBankPage: React.FC = () => {
               {questionType === "single_choice" && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    To'g'ri javob harfi (masalan: A)
+                    {t("bank.modal.correctSingleLabel")}
                   </label>
                   <input
                     required
@@ -620,7 +646,7 @@ export const QuizBankPage: React.FC = () => {
               {questionType === "multiple_choice" && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    To'g'ri javob harflari vergul bilan (masalan: A,C)
+                    {t("bank.modal.correctMultiLabel")}
                   </label>
                   <input
                     required
@@ -633,14 +659,16 @@ export const QuizBankPage: React.FC = () => {
 
               {questionType === "true_false" && (
                 <div className="flex items-center gap-4">
-                  <span className="text-xs font-medium text-slate-600">To'g'ri javob:</span>
+                  <span className="text-xs font-medium text-slate-600">
+                    {t("bank.modal.correctBoolLabel")}
+                  </span>
                   <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
                     <input
                       type="radio"
                       checked={correctBool === true}
                       onChange={() => setCorrectBool(true)}
                     />
-                    To'g'ri (True)
+                    {t("bank.correctSummary.trueLabel")}
                   </label>
                   <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
                     <input
@@ -648,7 +676,7 @@ export const QuizBankPage: React.FC = () => {
                       checked={correctBool === false}
                       onChange={() => setCorrectBool(false)}
                     />
-                    Noto'g'ri (False)
+                    {t("bank.correctSummary.falseLabel")}
                   </label>
                 </div>
               )}
@@ -656,13 +684,13 @@ export const QuizBankPage: React.FC = () => {
               {questionType === "short_answer" && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Qabul qilinadigan javoblar (`|` bilan ajrating, katta-kichik harf va apostrof farqsiz)
+                    {t("bank.modal.acceptedAnswersLabel")}
                   </label>
                   <input
                     required
                     value={acceptedAnswers}
                     onChange={(e) => setAcceptedAnswers(e.target.value)}
-                    placeholder="Toshkent | Tashkent"
+                    placeholder={t("bank.modal.acceptedAnswersPlaceholder")}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                   />
                 </div>
@@ -672,7 +700,7 @@ export const QuizBankPage: React.FC = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
-                      To'g'ri sonli qiymat
+                      {t("bank.modal.numericValueLabel")}
                     </label>
                     <input
                       required
@@ -685,7 +713,7 @@ export const QuizBankPage: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Ruxsat etilgan og'ish (± tolerance)
+                      {t("bank.modal.numericToleranceLabel")}
                     </label>
                     <input
                       type="text"
@@ -700,7 +728,7 @@ export const QuizBankPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Izoh / Tushuntirish (ixtiyoriy, faqat javob ko'rsatilganda chiqadi)
+                  {t("bank.modal.explanationLabel")}
                 </label>
                 <textarea
                   rows={2}
@@ -716,7 +744,7 @@ export const QuizBankPage: React.FC = () => {
                   checked={isShared}
                   onChange={(e) => setIsShared(e.target.checked)}
                 />
-                Boshqa o'qituvchilar bilan umumiy bankda baham ko'rish
+                {t("bank.modal.isSharedLabel")}
               </label>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -725,14 +753,14 @@ export const QuizBankPage: React.FC = () => {
                   onClick={() => setShowModal(false)}
                   className="px-4 py-2 text-xs rounded-lg bg-slate-100 text-slate-700 cursor-pointer"
                 >
-                  Bekor qilish
+                  {t("bank.modal.cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="px-4 py-2 text-xs rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? "Saqlanmoqda..." : "Saqlash"}
+                  {saving ? t("bank.modal.saving") : t("bank.modal.save")}
                 </button>
               </div>
             </form>

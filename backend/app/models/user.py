@@ -41,6 +41,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     mfa_secret_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     mfa_last_used_step: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    preferred_language: Mapped[str] = mapped_column(
+        String(5), default="uz", server_default="uz", nullable=False
+    )
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(

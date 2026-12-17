@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
   Award,
@@ -21,14 +22,15 @@ import {
   type QuizSummaryResponse,
 } from "../../../api/endpoints";
 import { useToast } from "../../../components/ui/ToastContext";
+import { formatDateTime, formatTime } from "../../../core/format";
 
 interface QuizPlayerWorkspaceProps {
   assignment: AssignmentDetail;
   onSubmitted?: () => void;
 }
 
-function formatTimer(seconds: number | null): string {
-  if (seconds === null) return "Cheklanmagan";
+function formatTimer(seconds: number | null, unlimitedLabel: string): string {
+  if (seconds === null) return unlimitedLabel;
   const s = Math.max(0, Math.floor(seconds));
   const hrs = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
@@ -51,14 +53,18 @@ function isAnswered(ans: unknown): boolean {
   return false;
 }
 
-function formatCorrectAnswerForReview(q: QuizAttemptQuestionDTO): string {
+function formatCorrectAnswerForReview(
+  q: QuizAttemptQuestionDTO,
+  trueLabel: string,
+  falseLabel: string
+): string {
   const ca = q.correct_answer;
   if (!ca) return "";
   if (q.question_type === "single_choice") return String(ca.key ?? "");
   if (q.question_type === "multiple_choice") {
     return Array.isArray(ca.keys) ? ca.keys.join(", ") : "";
   }
-  if (q.question_type === "true_false") return ca.value ? "To'g'ri (True)" : "Noto'g'ri (False)";
+  if (q.question_type === "true_false") return ca.value ? trueLabel : falseLabel;
   if (q.question_type === "short_answer") {
     return Array.isArray(ca.accepted) ? ca.accepted.join(" / ") : "";
   }
@@ -73,6 +79,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
   assignment,
   onSubmitted,
 }) => {
+  const { t } = useTranslation("student");
   const { notify } = useToast();
 
   const [summary, setSummary] = useState<QuizSummaryResponse | null>(null);
@@ -85,7 +92,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
   const [currentIdx, setCurrentIdx] = useState(0);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [lastSavedTime, setLastSavedTime] = useState<string>("");
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
 
   const answersRef = useRef(answers);
@@ -101,7 +108,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       const s = await quizApi.getSummary(assignment.id);
       setSummary(s);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Test ma'lumotlarini yuklab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("quizPlayer.toastLoadError")), "error");
     } finally {
       setLoading(false);
     }
@@ -172,7 +179,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       });
       if (res.auto_submitted && res.attempt) {
         setAttempt(res.attempt);
-        notify("Vaqt tugadi! Test avtomatik topshirildi.", "error");
+        notify(t("quizPlayer.toastAutoSubmittedTimeout"), "error");
         await loadSummary();
         onSubmitted?.();
         return;
@@ -181,7 +188,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
         setRemainingSec(res.remaining_seconds);
       }
       setSaveState("saved");
-      setLastSavedTime(new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      setLastSavedAt(new Date());
     } catch {
       setSaveState("error");
     }
@@ -207,7 +214,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       const att = await quizApi.startAttempt(assignment.id);
       hydrateAttempt(att);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Testni boshlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("quizPlayer.toastStartError")), "error");
     } finally {
       setStarting(false);
     }
@@ -218,7 +225,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       const att = await quizApi.getAttempt(attemptId);
       setAttempt(att);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Natijani yuklab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("quizPlayer.toastLoadAttemptError")), "error");
     }
   };
 
@@ -228,8 +235,8 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       const unanswered = attempt.questions.filter((q) => !isAnswered(answersRef.current[q.question_id])).length;
       const msg =
         unanswered > 0
-          ? `${unanswered} ta savolga javob berilmagan. Baribir topshirasizmi?`
-          : "Testni yakunlab topshirishga ishonchingiz komilmi?";
+          ? t("quizPlayer.confirmUnanswered", { count: unanswered })
+          : t("quizPlayer.confirmSubmit");
       if (!window.confirm(msg)) return;
     }
     if (autoSaveTimerRef.current) {
@@ -244,21 +251,21 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       setAttempt(graded);
       notify(
         graded.auto_submitted
-          ? "Vaqt tugaganligi sababli test avtomatik topshirildi."
-          : "Test topshirildi va serverda baholandi!",
+          ? t("quizPlayer.toastAutoSubmitted")
+          : t("quizPlayer.toastSubmitted"),
         "success"
       );
       await loadSummary();
       onSubmitted?.();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Testni topshirishda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("quizPlayer.toastSubmitError")), "error");
     } finally {
       setSubmitting(false);
     }
   };
 
   if (loading && !attempt) {
-    return <div className="p-8 text-center text-sm text-slate-500">Test yuklanmoqda...</div>;
+    return <div className="p-8 text-center text-sm text-slate-500">{t("quizPlayer.loading")}</div>;
   }
 
   // 1. Active Attempt View
@@ -282,10 +289,10 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
               }`}
             >
               <Clock className="w-4 h-4" />
-              {formatTimer(remainingSec)}
+              {formatTimer(remainingSec, t("quizPlayer.unlimited"))}
             </div>
             <div className="text-xs text-slate-600">
-              Javob berilgan: <strong>{answeredCount}</strong> / {attempt.questions.length}
+              {t("quizPlayer.answeredLabel")} <strong>{answeredCount}</strong> / {attempt.questions.length}
             </div>
           </div>
 
@@ -293,12 +300,12 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
             <div className="text-xs text-slate-500 inline-flex items-center gap-1">
               <Save className="w-3.5 h-3.5" />
               {saveState === "saving"
-                ? "Saqlanmoqda..."
+                ? t("quizPlayer.saveState.saving")
                 : saveState === "saved"
-                  ? `Saqlandi (${lastSavedTime})`
+                  ? t("quizPlayer.saveState.saved", { time: formatTime(lastSavedAt) })
                   : saveState === "error"
-                    ? "Saqlashda xatolik"
-                    : "Avto-saqlash faol"}
+                    ? t("quizPlayer.saveState.error")
+                    : t("quizPlayer.saveState.idle")}
             </div>
             <button
               type="button"
@@ -307,7 +314,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              {submitting ? "Topshirilmoqda..." : "Testni yakunlash"}
+              {submitting ? t("quizPlayer.submitting") : t("quizPlayer.finishQuiz")}
             </button>
           </div>
         </div>
@@ -318,10 +325,13 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
             <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
                 <span className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
-                  Savol {q.index} / {attempt.questions.length}
+                  {t("quizPlayer.questionCounter", {
+                    current: q.index,
+                    total: attempt.questions.length,
+                  })}
                 </span>
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
-                  {q.points} ball
+                  {t("quizPlayer.points", { count: q.points })}
                 </span>
               </div>
 
@@ -362,7 +372,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
 
               {q.question_type === "multiple_choice" && (
                 <div className="space-y-2.5">
-                  <div className="text-xs text-slate-500">Bir nechta to'g'ri javobni belgilang:</div>
+                  <div className="text-xs text-slate-500">{t("quizPlayer.selectMultipleHint")}</div>
                   {q.options.map((opt) => {
                     const currentKeys = Array.isArray(answers[q.question_id]?.keys)
                       ? (answers[q.question_id].keys as string[])
@@ -401,8 +411,8 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
               {q.question_type === "true_false" && (
                 <div className="grid grid-cols-2 gap-3">
                   {[
-                    { val: true, label: "To'g'ri (True)" },
-                    { val: false, label: "Noto'g'ri (False)" },
+                    { val: true, label: t("quizPlayer.trueLabel") },
+                    { val: false, label: t("quizPlayer.falseLabel") },
                   ].map((opt) => {
                     const selected = answers[q.question_id]?.value === opt.val;
                     return (
@@ -429,7 +439,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                     type="text"
                     value={String(answers[q.question_id]?.text ?? "")}
                     onChange={(e) => setQuestionAnswer(q.question_id, { text: e.target.value })}
-                    placeholder="Javobingizni yozing..."
+                    placeholder={t("quizPlayer.shortAnswerPlaceholder")}
                     className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm"
                   />
                 </div>
@@ -442,7 +452,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                     inputMode="decimal"
                     value={String(answers[q.question_id]?.value ?? "")}
                     onChange={(e) => setQuestionAnswer(q.question_id, { value: e.target.value })}
-                    placeholder="Sonli javobni kiriting (masalan: 3.14)"
+                    placeholder={t("quizPlayer.numericPlaceholder")}
                     className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm font-mono"
                   />
                 </div>
@@ -459,7 +469,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                   }}
                   className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
-                  <ChevronLeft className="w-4 h-4" /> Oldingi
+                  <ChevronLeft className="w-4 h-4" /> {t("quizPlayer.previous")}
                 </button>
                 <button
                   type="button"
@@ -470,7 +480,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                   }}
                   className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 hover:bg-slate-800 text-white disabled:opacity-40 cursor-pointer"
                 >
-                  Keyingi <ChevronRight className="w-4 h-4" />
+                  {t("quizPlayer.next")} <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -479,7 +489,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
           {/* Question Navigation Grid */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 h-fit space-y-3">
             <div className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
-              Savollar navigatsiyasi
+              {t("quizPlayer.navigationTitle")}
             </div>
             <div className="grid grid-cols-5 gap-2">
               {attempt.questions.map((item, idx) => {
@@ -530,11 +540,14 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
               )}
               <div>
                 <div className="text-lg font-bold text-slate-900">
-                  {attempt.passed ? "Tabriklaymiz, testdan o'tdingiz!" : "O'tish baliga yetmadingiz"}
+                  {attempt.passed ? t("quizPlayer.passedTitle") : t("quizPlayer.failedTitle")}
                 </div>
                 <div className="text-xs text-slate-500">
-                  Urinish #{attempt.attempt_number} • O'tish chegarasi: {attempt.pass_score_pct}%
-                  {attempt.auto_submitted ? " • Vaqt tugagani sababli avtomatik topshirildi" : ""}
+                  {t("quizPlayer.attemptMeta", {
+                    num: attempt.attempt_number,
+                    passScore: attempt.pass_score_pct,
+                  })}
+                  {attempt.auto_submitted ? ` • ${t("quizPlayer.autoSubmittedShort")}` : ""}
                 </div>
               </div>
             </div>
@@ -544,7 +557,11 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                   {attempt.scaled_score} / {attempt.max_score}
                 </div>
                 <div className="text-xs font-semibold text-slate-500">
-                  {attempt.percentage}% ({attempt.raw_score} / {attempt.raw_max_score} savol balli)
+                  {t("quizPlayer.rawScoreSubline", {
+                    pct: attempt.percentage,
+                    raw: attempt.raw_score,
+                    rawMax: attempt.raw_max_score,
+                  })}
                 </div>
               </div>
               <button
@@ -552,7 +569,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                 onClick={() => setAttempt(null)}
                 className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
               >
-                Orqaga
+                {t("quizPlayer.back")}
               </button>
             </div>
           </div>
@@ -561,8 +578,8 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               {attempt.show_correct_answers === "never"
-                ? "Ushbu testda to'g'ri javoblar ko'rsatilmaydi."
-                : "To'g'ri javoblar va izohlar topshirish muddati (due date) tugagandan so'ng ko'rinadi."}
+                ? t("quizPlayer.answersNeverShown")
+                : t("quizPlayer.answersShownAfterDue")}
             </div>
           )}
         </div>
@@ -594,29 +611,42 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                         : "bg-rose-50 text-rose-700"
                   }`}
                 >
-                  {q.awarded_points ?? 0} / {q.points} ball
+                  {t("quizPlayer.awardedPoints", {
+                    awarded: q.awarded_points ?? 0,
+                    total: q.points,
+                  })}
                 </span>
               </div>
 
               <div className="text-xs text-slate-600">
-                Sizning javobingiz:{" "}
+                {t("quizPlayer.yourAnswer")}{" "}
                 <strong className="text-slate-900">
                   {q.student_answer
-                    ? JSON.stringify(
-                        q.student_answer.key ??
-                          q.student_answer.keys ??
-                          q.student_answer.text ??
-                          q.student_answer.value ??
-                          "—"
-                      ).replace(/^"|"$/g, "")
-                    : "Javob berilmagan"}
+                    ? q.question_type === "true_false" && typeof q.student_answer.value === "boolean"
+                      ? q.student_answer.value
+                        ? t("quizPlayer.trueLabel")
+                        : t("quizPlayer.falseLabel")
+                      : JSON.stringify(
+                          q.student_answer.key ??
+                            q.student_answer.keys ??
+                            q.student_answer.text ??
+                            q.student_answer.value ??
+                            "—"
+                        ).replace(/^"|"$/g, "")
+                    : t("quizPlayer.notAnswered")}
                 </strong>
               </div>
 
               {attempt.answers_revealed && q.correct_answer && (
                 <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
                   <div className="text-emerald-800 font-semibold">
-                    To'g'ri javob: {formatCorrectAnswerForReview(q)}
+                    {t("quizPlayer.correctAnswer", {
+                      answer: formatCorrectAnswerForReview(
+                        q,
+                        t("quizPlayer.trueLabel"),
+                        t("quizPlayer.falseLabel")
+                      ),
+                    })}
                   </div>
                   {q.explanation && <div className="text-slate-700">{q.explanation}</div>}
                 </div>
@@ -635,23 +665,27 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
     <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="text-[11px] text-slate-500">Savollar soni</div>
-          <div className="text-lg font-bold text-slate-900 mt-0.5">{summary.question_count} ta</div>
-        </div>
-        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="text-[11px] text-slate-500">Vaqt chegarasi</div>
+          <div className="text-[11px] text-slate-500">{t("quizPlayer.stats.questionCount")}</div>
           <div className="text-lg font-bold text-slate-900 mt-0.5">
-            {summary.time_limit_minutes ? `${summary.time_limit_minutes} daqiqa` : "Cheklanmagan"}
+            {t("quizPlayer.stats.questionCountValue", { count: summary.question_count })}
           </div>
         </div>
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="text-[11px] text-slate-500">Urinishlar</div>
+          <div className="text-[11px] text-slate-500">{t("quizPlayer.stats.timeLimit")}</div>
+          <div className="text-lg font-bold text-slate-900 mt-0.5">
+            {summary.time_limit_minutes
+              ? t("quizPlayer.stats.minutesValue", { minutes: summary.time_limit_minutes })
+              : t("quizPlayer.unlimited")}
+          </div>
+        </div>
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="text-[11px] text-slate-500">{t("quizPlayer.stats.attempts")}</div>
           <div className="text-lg font-bold text-slate-900 mt-0.5">
             {summary.attempts_used} / {summary.max_attempts}
           </div>
         </div>
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="text-[11px] text-slate-500">O'tish bali</div>
+          <div className="text-[11px] text-slate-500">{t("quizPlayer.stats.passScore")}</div>
           <div className="text-lg font-bold text-slate-900 mt-0.5">{summary.pass_score_pct}%</div>
         </div>
       </div>
@@ -659,12 +693,12 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-slate-500">
           {summary.open_attempt_id
-            ? "Sizda davom etayotgan ochiq urinish mavjud."
+            ? t("quizPlayer.lobby.openAttemptHint")
             : summary.is_past_due
-              ? "Ushbu testning topshirish muddati tugagan."
+              ? t("quizPlayer.lobby.pastDueHint")
               : summary.attempts_remaining === 0
-                ? "Barcha urinishlardan foydalanib bo'ldingiz."
-                : "Testni boshlaganingizdan so'ng taymer server tomonidan hisoblanadi."}
+                ? t("quizPlayer.lobby.noAttemptsLeftHint")
+                : t("quizPlayer.lobby.timerStartsHint")}
         </div>
 
         {(summary.open_attempt_id || (!summary.is_past_due && summary.attempts_remaining > 0)) && (
@@ -676,10 +710,10 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
           >
             <Play className="w-4 h-4" />
             {starting
-              ? "Tayyorlanmoqda..."
+              ? t("quizPlayer.lobby.preparing")
               : summary.open_attempt_id
-                ? "Testni davom ettirish"
-                : "Testni boshlash"}
+                ? t("quizPlayer.lobby.resumeQuiz")
+                : t("quizPlayer.lobby.startQuiz")}
           </button>
         )}
       </div>
@@ -687,7 +721,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
       {summary.attempts.length > 0 && (
         <div className="space-y-2 pt-3 border-t border-slate-100">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Oldingi urinishlaringiz
+            {t("quizPlayer.pastAttemptsTitle")}
           </h3>
           <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
             {summary.attempts.map((a) => (
@@ -703,11 +737,16 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                   )}
                   <div>
                     <div className="font-semibold text-slate-900">
-                      Urinish #{a.attempt_number} — {a.scaled_score} / {summary.max_score} ({a.percentage}%)
+                      {t("quizPlayer.pastAttemptLine", {
+                        num: a.attempt_number,
+                        score: a.scaled_score,
+                        maxScore: summary.max_score,
+                        pct: a.percentage,
+                      })}
                     </div>
                     <div className="text-slate-500">
-                      {a.submitted_at ? new Date(a.submitted_at).toLocaleString() : "Jarayonda"}
-                      {a.auto_submitted ? " • Avto-topshirilgan" : ""}
+                      {a.submitted_at ? formatDateTime(a.submitted_at) : t("quizPlayer.inProgress")}
+                      {a.auto_submitted ? ` • ${t("quizPlayer.autoSubmittedBadge")}` : ""}
                     </div>
                   </div>
                 </div>
@@ -717,7 +756,7 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
                     onClick={() => void handleViewPastAttempt(a.attempt_id)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-medium cursor-pointer"
                   >
-                    <Eye className="w-3.5 h-3.5" /> Natijani ko'rish
+                    <Eye className="w-3.5 h-3.5" /> {t("quizPlayer.viewResult")}
                   </button>
                 )}
               </div>

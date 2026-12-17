@@ -14,6 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
+from app.core.i18n import (
+    DEBTORS_EXPORT_HEADERS,
+    FINANCE_SUMMARY_GROUP_HEADERS,
+    FINANCE_SUMMARY_MONTH_HEADERS,
+    FINANCE_SUMMARY_TEACHER_HEADERS,
+    get_request_language,
+)
 from app.core.permissions import require_roles
 from app.models.center import StudentRequest
 from app.models.enums import UserRole
@@ -480,18 +487,8 @@ async def export_debtors(
     )
     await db.commit()
 
-    headers = [
-        "F.I.Sh",
-        "Telefon",
-        "Guruh",
-        "Oylik to'lov (so'm)",
-        "Chegirma %",
-        "To'lanmagan oylar soni",
-        "To'lanmagan oylar",
-        "Jami qarz (so'm)",
-        "Ortiqcha to'lov / Kredit (so'm)",
-        "Oxirgi to'lov sanasi",
-    ]
+    lang = get_request_language(request)
+    headers = DEBTORS_EXPORT_HEADERS.get(lang, DEBTORS_EXPORT_HEADERS["uz"])
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
 
     if fmt == "csv":
@@ -569,20 +566,24 @@ async def export_finance_summary(
     )
     await db.commit()
 
+    lang = get_request_language(request)
+    m_headers = FINANCE_SUMMARY_MONTH_HEADERS.get(lang, FINANCE_SUMMARY_MONTH_HEADERS["uz"])
+    g_headers = FINANCE_SUMMARY_GROUP_HEADERS.get(lang, FINANCE_SUMMARY_GROUP_HEADERS["uz"])
+    t_headers = FINANCE_SUMMARY_TEACHER_HEADERS.get(lang, FINANCE_SUMMARY_TEACHER_HEADERS["uz"])
     stamp = f"{start_ym}_{end_ym}"
     if fmt == "csv":
         buf = io.StringIO()
         buf.write("\ufeff")
         writer = csv.writer(buf)
-        writer.writerow(["Oy", "Kutilayotgan (so'm)", "Yig'ilgan (so'm)", "Qarz (so'm)", "Kredit (so'm)", "Yig'im %"])
+        writer.writerow(m_headers)
         for m in summary["by_month"]:
             writer.writerow([m["month"], m["expected"], m["collected"], m["debt"], m["credit"], m["collection_rate_pct"]])
         writer.writerow([])
-        writer.writerow(["Guruh", "Talabalar", "Kutilayotgan (so'm)", "Yig'ilgan (so'm)", "Qarz (so'm)", "Yig'im %"])
+        writer.writerow(g_headers)
         for g in summary["by_group"]:
-            writer.writerow([_safe_csv_cell(g["group_name"]), g["students"], g["expected"], g["collected"], g["debt"], g["collection_rate_pct"]])
+            writer.writerow([_safe_csv_cell(g["group_name"]), _safe_csv_cell(g["group_code"]), g["students"], g["expected"], g["collected"], g["debt"], g["collection_rate_pct"]])
         writer.writerow([])
-        writer.writerow(["O'qituvchi", "Guruhlar", "Talabalar", "Kutilayotgan (so'm)", "Yig'ilgan (so'm)", "Qarz (so'm)", "Yig'im %"])
+        writer.writerow(t_headers)
         for t in summary["by_teacher"]:
             writer.writerow([_safe_csv_cell(t["teacher_name"]), t["group_count"], t["students"], t["expected"], t["collected"], t["debt"], t["collection_rate_pct"]])
         return Response(
@@ -593,18 +594,18 @@ async def export_finance_summary(
 
     wb = Workbook()
     ws_m = wb.active
-    ws_m.title = "Oylar bo'yicha"
-    ws_m.append(["Oy", "Kutilayotgan (so'm)", "Yig'ilgan (so'm)", "Qarz (so'm)", "Kredit (so'm)", "Yig'im %"])
+    ws_m.title = "Months" if lang == "en" else ("По месяцам" if lang == "ru" else "Oylar bo'yicha")
+    ws_m.append(m_headers)
     for m in summary["by_month"]:
         ws_m.append([m["month"], m["expected"], m["collected"], m["debt"], m["credit"], m["collection_rate_pct"]])
 
-    ws_g = wb.create_sheet("Guruhlar bo'yicha")
-    ws_g.append(["Guruh", "Kod", "Talabalar", "Kutilayotgan (so'm)", "Yig'ilgan (so'm)", "Qarz (so'm)", "Yig'im %"])
+    ws_g = wb.create_sheet("Groups" if lang == "en" else ("По группам" if lang == "ru" else "Guruhlar bo'yicha"))
+    ws_g.append(g_headers)
     for g in summary["by_group"]:
         ws_g.append([g["group_name"], g["group_code"], g["students"], g["expected"], g["collected"], g["debt"], g["collection_rate_pct"]])
 
-    ws_t = wb.create_sheet("O'qituvchilar bo'yicha")
-    ws_t.append(["O'qituvchi", "Guruhlar", "Talabalar", "Kutilayotgan (so'm)", "Yig'ilgan (so'm)", "Qarz (so'm)", "Yig'im %"])
+    ws_t = wb.create_sheet("Teachers" if lang == "en" else ("По преподавателям" if lang == "ru" else "O'qituvchilar bo'yicha"))
+    ws_t.append(t_headers)
     for t in summary["by_teacher"]:
         ws_t.append([t["teacher_name"], t["group_count"], t["students"], t["expected"], t["collected"], t["debt"], t["collection_rate_pct"]])
 

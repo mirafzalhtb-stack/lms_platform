@@ -15,6 +15,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.i18n import (
+    QUIZ_RESULTS_QUESTION_HEADERS,
+    QUIZ_RESULTS_STUDENT_HEADERS,
+    get_request_language,
+)
 from app.core.permissions import ensure_group_access, get_current_user, require_roles
 from app.core.sanitize import sanitize_text
 from app.models.assignment import Assignment
@@ -927,6 +932,7 @@ async def autosave_quiz_answers(
         await db.commit()
         reveal = can_reveal_correct_answers(assignment, attempt, now)
         return {
+            "code": "QUIZ_TIME_OVER",
             "status": "graded",
             "auto_submitted": True,
             "late_answers_ignored": True,
@@ -1016,6 +1022,7 @@ async def submit_quiz_attempt(
     )
     if expired:
         resp["late_answers_ignored"] = True
+        resp["code"] = "QUIZ_TIME_OVER"
     return resp
 
 
@@ -1411,23 +1418,11 @@ async def export_quiz_results_xlsx(
     )
     await db.commit()
 
+    lang = get_request_language(request)
     wb = Workbook()
     ws_s = wb.active
-    ws_s.title = "Talabalar natijalari"
-    ws_s.append([
-        "F.I.Sh",
-        "Email",
-        "Holat",
-        "Urinishlar",
-        "Oxirgi ball",
-        "Eng yaxshi ball",
-        "Foiz (%)",
-        "O'tdi / O'tmadi",
-        "Auto-submit",
-        "Tab almashtirish",
-        "Sarflangan vaqt (sek)",
-        "Topshirilgan sana",
-    ])
+    ws_s.title = "Student Results" if lang == "en" else ("Результаты" if lang == "ru" else "Talabalar natijalari")
+    ws_s.append(QUIZ_RESULTS_STUDENT_HEADERS.get(lang, QUIZ_RESULTS_STUDENT_HEADERS["uz"]))
     for r in data["student_results"]:
         ws_s.append([
             r["full_name"],
@@ -1444,20 +1439,10 @@ async def export_quiz_results_xlsx(
             r["submitted_at"].strftime("%Y-%m-%d %H:%M") if r["submitted_at"] else "",
         ])
 
-    ws_q = wb.create_sheet("Savollar statistikasi")
-    ws_q.append([
-        "#",
-        "Savol matni",
-        "Tur",
-        "Qiyinlik",
-        "Ball",
-        "Jami javoblar",
-        "To'g'ri",
-        "Qisman",
-        "To'g'ri %",
-        "Eng ko'p xato javob",
-        "Xato soni",
-    ])
+    ws_q = wb.create_sheet(
+        "Question Stats" if lang == "en" else ("Статистика вопросов" if lang == "ru" else "Savollar statistikasi")
+    )
+    ws_q.append(QUIZ_RESULTS_QUESTION_HEADERS.get(lang, QUIZ_RESULTS_QUESTION_HEADERS["uz"]))
     for idx, q in enumerate(data["question_stats"], start=1):
         ws_q.append([
             idx,

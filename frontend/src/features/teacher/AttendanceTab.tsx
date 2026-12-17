@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { CalendarCheck, CheckCheck, Download, Save, Sparkles } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import {
@@ -7,24 +8,29 @@ import {
   type GroupAttendanceRosterItem,
 } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatDate } from "../../core/format";
 
 function todayIso(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function formatSessionDate(isoDate: string): string {
+  return formatDate(`${isoDate}T12:00:00`);
+}
+
 const STATUS_OPTIONS: Array<{
   value: AttendanceStatus;
-  label: string;
   activeCls: string;
 }> = [
-  { value: "present", label: "Keldi", activeCls: "bg-emerald-600 text-white border-emerald-600" },
-  { value: "late", label: "Kech", activeCls: "bg-amber-500 text-white border-amber-500" },
-  { value: "excused", label: "Sababli", activeCls: "bg-blue-600 text-white border-blue-600" },
-  { value: "absent", label: "Kelmadi", activeCls: "bg-rose-600 text-white border-rose-600" },
+  { value: "present", activeCls: "bg-emerald-600 text-white border-emerald-600" },
+  { value: "late", activeCls: "bg-amber-500 text-white border-amber-500" },
+  { value: "excused", activeCls: "bg-blue-600 text-white border-blue-600" },
+  { value: "absent", activeCls: "bg-rose-600 text-white border-rose-600" },
 ];
 
 export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
+  const { t } = useTranslation("teacher");
   const { notify } = useToast();
   const [sessionDate, setSessionDate] = useState(todayIso());
   const [recordedDates, setRecordedDates] = useState<string[]>([]);
@@ -63,6 +69,8 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
     setDraftStatus(next);
   };
 
+  const formattedSessionDate = formatSessionDate(sessionDate);
+
   const handleSave = async () => {
     if (roster.length === 0) return;
     setSaving(true);
@@ -80,10 +88,10 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
           };
         }),
       });
-      notify(`${sessionDate} sanasi uchun davomat va faollik saqlandi.`, "success");
+      notify(t("attendance.toast.saved", { date: formattedSessionDate }), "success");
       await load(sessionDate);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Davomatni saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("attendance.toast.saveError")), "error");
     } finally {
       setSaving(false);
     }
@@ -93,35 +101,38 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
     if (roster.length === 0) return;
     const esc = (v: string | number | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const headers = [
-      "№",
-      "F.I.Sh",
-      "Email",
-      `Holat (${sessionDate})`,
-      `Faollik bali (${sessionDate})`,
-      "Davomat %",
-      "O'rtacha faollik",
-      "Bajarilgan vazifalar",
-      "O'rtacha vazifa bali",
-      "Izoh",
+      t("attendance.csv.number"),
+      t("attendance.csv.fullName"),
+      t("attendance.csv.email"),
+      t("attendance.csv.status", { date: formattedSessionDate }),
+      t("attendance.csv.activityScore", { date: formattedSessionDate }),
+      t("attendance.csv.attendancePct"),
+      t("attendance.csv.avgActivity"),
+      t("attendance.csv.submittedAssignments"),
+      t("attendance.csv.avgAssignmentScore"),
+      t("attendance.csv.note"),
     ];
-    const rows = roster.map((s, idx) => [
-      idx + 1,
-      s.full_name,
-      s.email,
-      draftStatus[s.student_id] ?? s.status ?? "",
-      draftActivity[s.student_id] ?? "",
-      s.stats.attendance_rate_pct !== null ? `${s.stats.attendance_rate_pct}%` : "-",
-      s.stats.avg_activity_score ?? "-",
-      `${s.stats.assignments_submitted ?? 0}/${s.stats.assignments_total ?? 0}`,
-      s.stats.avg_assignment_score ?? "-",
-      draftNote[s.student_id] ?? "",
-    ]);
+    const rows = roster.map((s, idx) => {
+      const st = draftStatus[s.student_id] ?? s.status;
+      return [
+        idx + 1,
+        s.full_name,
+        s.email,
+        st ? t(`attendance.status.${st}`) : "",
+        draftActivity[s.student_id] ?? "",
+        s.stats.attendance_rate_pct !== null ? `${s.stats.attendance_rate_pct}%` : "-",
+        s.stats.avg_activity_score ?? "-",
+        `${s.stats.assignments_submitted ?? 0}/${s.stats.assignments_total ?? 0}`,
+        s.stats.avg_assignment_score ?? "-",
+        draftNote[s.student_id] ?? "",
+      ];
+    });
     const csv = "\uFEFF" + [headers, ...rows].map((row) => row.map(esc).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `davomat-faollik-${sessionDate}.csv`;
+    a.download = `attendance-activity-${sessionDate}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -134,7 +145,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
             <CalendarCheck className="w-4 h-4 text-blue-600" />
-            <span>Dars sanasi:</span>
+            <span>{t("attendance.sessionDate")}</span>
           </div>
           <input
             type="date"
@@ -144,7 +155,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
           />
           {recordedDates.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-slate-400">Oldingi sanalar:</span>
+              <span className="text-[11px] text-slate-400">{t("attendance.previousDates")}</span>
               {recordedDates.slice(0, 6).map((d) => (
                 <button
                   key={d}
@@ -156,7 +167,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                       : "bg-slate-50 text-slate-600 border-slate-200 hover:border-blue-300"
                   }`}
                 >
-                  {d}
+                  {formatSessionDate(d)}
                 </button>
               ))}
             </div>
@@ -169,7 +180,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
             onClick={markAllPresent}
             className="px-3 py-1.5 text-xs font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <CheckCheck className="w-3.5 h-3.5" /> Barchasini keldi
+            <CheckCheck className="w-3.5 h-3.5" /> {t("attendance.markAllPresent")}
           </button>
           <button
             type="button"
@@ -177,7 +188,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
             onClick={handleExportCsv}
             className="px-3 py-1.5 text-xs font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" /> Excel (CSV)
+            <Download className="w-3.5 h-3.5" /> {t("attendance.exportCsv")}
           </button>
           <button
             type="button"
@@ -185,7 +196,8 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
             onClick={() => void handleSave()}
             className="px-4 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Save className="w-3.5 h-3.5" /> {saving ? "Saqlanmoqda..." : "Saqlash"}
+            <Save className="w-3.5 h-3.5" />{" "}
+            {saving ? t("attendance.saving") : t("attendance.save")}
           </button>
         </div>
       </div>
@@ -195,17 +207,19 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
               <tr>
-                <th className="px-3 py-3 w-10">№</th>
-                <th className="px-3 py-3">Talaba</th>
-                <th className="px-3 py-3">Davomat ({sessionDate})</th>
+                <th className="px-3 py-3 w-10">{t("attendance.table.number")}</th>
+                <th className="px-3 py-3">{t("attendance.table.student")}</th>
+                <th className="px-3 py-3">
+                  {t("attendance.table.attendance", { date: formattedSessionDate })}
+                </th>
                 <th className="px-3 py-3">
                   <span className="inline-flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Darsdagi faollik (0–100)
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> {t("attendance.table.activity")}
                   </span>
                 </th>
-                <th className="px-3 py-3">Izoh</th>
-                <th className="px-3 py-3 text-center">Vazifalar</th>
-                <th className="px-3 py-3 text-right">Davomat / Faollik</th>
+                <th className="px-3 py-3">{t("attendance.table.note")}</th>
+                <th className="px-3 py-3 text-center">{t("attendance.table.assignments")}</th>
+                <th className="px-3 py-3 text-right">{t("attendance.table.summary")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -234,7 +248,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
                             }`}
                           >
-                            {opt.label}
+                            {t(`attendance.status.${opt.value}`)}
                           </button>
                         ))}
                       </div>
@@ -257,7 +271,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                                   ? "bg-amber-500 text-white border-amber-500"
                                   : "bg-white text-slate-600 border-slate-200 hover:border-amber-300"
                               }`}
-                              title={`${pts} ball`}
+                              title={t("attendance.pointsTitle", { points: pts })}
                             >
                               {pts}
                             </button>
@@ -267,7 +281,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                           type="number"
                           min={0}
                           max={100}
-                          placeholder="ball"
+                          placeholder={t("attendance.pointsPlaceholder")}
                           value={actVal}
                           onChange={(e) =>
                             setDraftActivity((prev) => ({
@@ -285,7 +299,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                         onChange={(e) =>
                           setDraftNote((prev) => ({ ...prev, [student.student_id]: e.target.value }))
                         }
-                        placeholder="Izoh..."
+                        placeholder={t("attendance.notePlaceholder")}
                         className="w-full min-w-[110px] px-2 py-1 border border-slate-200 rounded-md text-xs"
                       />
                     </td>
@@ -296,7 +310,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                       {student.stats.avg_assignment_score !== null &&
                         student.stats.avg_assignment_score !== undefined && (
                           <div className="text-[10px] text-emerald-700">
-                            O&apos;rtacha: {student.stats.avg_assignment_score}
+                            {t("attendance.avgScore", { score: student.stats.avg_assignment_score })}
                           </div>
                         )}
                     </td>
@@ -315,7 +329,10 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
                             {student.stats.attendance_rate_pct}%
                           </span>
                           <div className="text-[10px] text-slate-400 mt-0.5">
-                            {student.stats.present + student.stats.late}/{student.stats.total} dars
+                            {t("attendance.lessonsCount", {
+                              attended: student.stats.present + student.stats.late,
+                              total: student.stats.total,
+                            })}
                             {student.stats.avg_activity_score !== null &&
                               student.stats.avg_activity_score !== undefined && (
                                 <> • ⭐ {student.stats.avg_activity_score}</>
@@ -332,7 +349,7 @@ export const AttendanceTab: React.FC<{ groupId: string }> = ({ groupId }) => {
               {roster.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
-                    Ushbu guruhda hali biriktirilgan talabalar yo&apos;q.
+                    {t("attendance.empty")}
                   </td>
                 </tr>
               )}

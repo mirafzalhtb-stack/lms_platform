@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Check,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   type PaymentSettingsDTO,
 } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatDateTime, formatMoney, formatNumber } from "../../core/format";
 
 function defaultMonthStr(): string {
   const d = new Date();
@@ -31,6 +33,7 @@ function defaultMonthStr(): string {
 }
 
 export const PaymentsPanel: React.FC = () => {
+  const { t } = useTranslation("payments");
   const { notify } = useToast();
   const [month, setMonth] = useState(defaultMonthStr());
   const [items, setItems] = useState<PaymentOverviewItem[]>([]);
@@ -97,10 +100,10 @@ export const PaymentsPanel: React.FC = () => {
         auto_sync_enabled: settings.auto_sync_enabled,
         auto_sync_interval_minutes: settings.auto_sync_interval_minutes,
       });
-      notify("To'lov, Auto-Sync va Google Sheets sozlamalari saqlandi.", "success");
+      notify(t("toasts.settingsSaved"), "success");
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Sozlamalarni saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.saveSettingsError")), "error");
     }
   };
 
@@ -125,12 +128,12 @@ export const PaymentsPanel: React.FC = () => {
       });
       notify(
         enabled
-          ? `Avtomatik sinxron yoqildi (har ${intervalMins} daqiqada).`
-          : "Avtomatik sinxron o'chirildi.",
+          ? t("toasts.autoSyncEnabled", { minutes: intervalMins })
+          : t("toasts.autoSyncDisabled"),
         "success"
       );
     } catch (err) {
-      notify(getApiErrorMessage(err, "Auto-Sync sozlamasini saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.autoSyncError")), "error");
     }
   };
 
@@ -145,12 +148,16 @@ export const PaymentsPanel: React.FC = () => {
       setCrmResult(res.counts);
       setCrmCredentials(res.imported_credentials ?? []);
       notify(
-        `CRM Google Sheets to'liq import qilindi! (${res.counts.students} talaba, ${res.counts.groups} guruh, ${res.counts.payments} to'lov)`,
+        t("toasts.crmImportSuccess", {
+          students: res.counts.students,
+          groups: res.counts.groups,
+          payments: res.counts.payments,
+        }),
         "success"
       );
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "CRM Google Sheets import xatosi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.crmImportError")), "error");
     } finally {
       setCrmSyncing(false);
     }
@@ -159,12 +166,18 @@ export const PaymentsPanel: React.FC = () => {
   const handleDownloadCredentialsCsv = () => {
     if (crmCredentials.length === 0) return;
     const escapeCell = (val: string) => `"${val.replace(/"/g, '""')}"`;
-    const headers = ["F.I.Sh", "Login", "Rol", "Parol turi", "Tasodifiy parol"];
+    const headers = [
+      t("crm.colFullName"),
+      t("crm.colLogin"),
+      t("crm.colRole"),
+      t("crm.colPasswordType"),
+      t("crm.colRandomPassword"),
+    ];
     const rows = crmCredentials.map((item) => [
       item.full_name,
       item.login,
       item.role,
-      item.password_type === "random" ? "random password" : "initial password",
+      item.password_type === "random" ? t("crm.randomPasswordBadge") : t("crm.initialPasswordBadge"),
       item.random_password ?? "",
     ]);
     const csv =
@@ -188,13 +201,10 @@ export const PaymentsPanel: React.FC = () => {
         sheet_url: settings.google_sheet_url || undefined,
         default_month: month,
       });
-      notify(
-        `Google Sheets sinxronlandi: ${String(summary.synced_rows ?? 0)} qator yangilandi.`,
-        "success"
-      );
+      notify(t("toasts.sheetSynced", { count: formatNumber(Number(summary.synced_rows ?? 0)) }), "success");
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Google Sheets sinxronlashda xato."), "error");
+      notify(getApiErrorMessage(err, t("toasts.sheetSyncError")), "error");
     } finally {
       setSyncing(false);
     }
@@ -206,10 +216,10 @@ export const PaymentsPanel: React.FC = () => {
     setSyncing(true);
     try {
       const summary = await paymentsApi.importCsv(file, month);
-      notify(`CSV import qilindi: ${String(summary.synced_rows ?? 0)} qator.`, "success");
+      notify(t("toasts.csvImported", { count: formatNumber(Number(summary.synced_rows ?? 0)) }), "success");
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "CSV import xatosi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.csvImportError")), "error");
     } finally {
       setSyncing(false);
       e.target.value = "";
@@ -218,11 +228,14 @@ export const PaymentsPanel: React.FC = () => {
 
   const handleApproveReceipt = async (receipt: PaymentReceiptItem) => {
     try {
-      await paymentsApi.reviewReceipt(receipt.id, { action: "approve", review_note: "Tasdiqlandi" });
-      notify(`${receipt.student_name} to'lovi tasdiqlandi va darslari ochildi!`, "success");
+      await paymentsApi.reviewReceipt(receipt.id, {
+        action: "approve",
+        review_note: t("receipts.defaultApproveNote"),
+      });
+      notify(t("toasts.receiptApproved", { name: receipt.student_name }), "success");
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Amalni bajarib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.actionError")), "error");
     }
   };
 
@@ -233,14 +246,14 @@ export const PaymentsPanel: React.FC = () => {
     try {
       await paymentsApi.reviewReceipt(rejectingReceipt.id, {
         action: "reject",
-        review_note: rejectReason.trim() || "Chek rad etildi",
+        review_note: rejectReason.trim() || t("receipts.defaultRejectNote"),
       });
-      notify("To'lov cheki rad etildi.", "success");
+      notify(t("toasts.receiptRejected"), "success");
       setRejectingReceipt(null);
       setRejectReason("");
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Rad etishda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("toasts.rejectError")), "error");
     } finally {
       setSubmittingReject(false);
     }
@@ -252,11 +265,24 @@ export const PaymentsPanel: React.FC = () => {
       setPreviewBlob({
         url,
         mime: receipt.mime_type,
-        title: `${receipt.student_name} — ${receipt.billing_month} (${receipt.amount})`,
+        title: `${receipt.student_name} — ${receipt.billing_month} (${formatMoney(Number(receipt.amount))})`,
       });
     } catch (err) {
-      notify(getApiErrorMessage(err, "Chek faylini ochib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.openReceiptError")), "error");
     }
+  };
+
+  const statusLabel = (status: "paid" | "unpaid" | "partial" | "exempt"): string => {
+    if (status === "paid") return t("table.statusPaid");
+    if (status === "unpaid") return t("table.statusUnpaid");
+    if (status === "partial") return t("table.statusPartial");
+    return t("table.statusExempt");
+  };
+
+  const overrideLabel = (mode: "auto" | "force_unlock" | "force_lock"): string => {
+    if (mode === "force_unlock") return t("table.overrideForceUnlock");
+    if (mode === "force_lock") return t("table.overrideForceLock");
+    return t("table.overrideAuto", { day: settings.default_due_day });
   };
 
   const handleStatusChange = async (
@@ -270,10 +296,10 @@ export const PaymentsPanel: React.FC = () => {
         billing_month: month,
         status,
       });
-      notify(`${item.student_name}: ${status.toUpperCase()}`, "success");
+      notify(t("toasts.statusUpdated", { name: item.student_name, status: statusLabel(status) }), "success");
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "To'lov holatini saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.statusError")), "error");
     }
   };
 
@@ -283,10 +309,13 @@ export const PaymentsPanel: React.FC = () => {
   ) => {
     try {
       await paymentsApi.setAccessOverride(item.enrollment_id, access_override);
-      notify(`${item.student_name} bloklash rejimi: ${access_override}`, "success");
+      notify(
+        t("toasts.overrideUpdated", { name: item.student_name, mode: overrideLabel(access_override) }),
+        "success"
+      );
       await load(month);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Override saqlab bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("toasts.overrideError")), "error");
     }
   };
 
@@ -300,13 +329,12 @@ export const PaymentsPanel: React.FC = () => {
           <div>
             <h2 className="font-bold text-sm text-slate-900 flex items-center gap-2">
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              To&apos;liq CRM Google Sheets Import (Barcha sahifalar birdaniga)
+              {t("crm.title")}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               <code>Fanlar</code>, <code>Levellar</code>, <code>Oqituvchilar</code>,{" "}
               <code>Oquvchilar</code>, <code>Guruhlar + Raspisaniya</code>, <code>GuruhOquvchi</code>,{" "}
-              <code>Davomat</code> va <code>Tolovlar</code> jadvalini 1 bosishda sinxronlaydi (takroriy
-              bosilganda dublikat yaratmaydi).
+              <code>Davomat</code> {t("crm.and")} <code>Tolovlar</code> {t("crm.descriptionSuffix")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -316,7 +344,7 @@ export const PaymentsPanel: React.FC = () => {
                 checked={settings.auto_sync_enabled}
                 onChange={(e) => void handleToggleAutoSync(e.target.checked)}
               />
-              <span>Auto-Sync</span>
+              <span>{t("crm.autoSync")}</span>
               {settings.auto_sync_enabled && (
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               )}
@@ -327,13 +355,13 @@ export const PaymentsPanel: React.FC = () => {
                 void handleToggleAutoSync(settings.auto_sync_enabled, Number(e.target.value))
               }
               className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
-              title="Avtomatik sinxron intervali"
+              title={t("crm.autoSyncIntervalTitle")}
             >
-              <option value={1}>Har 1 daqiqada</option>
-              <option value={5}>Har 5 daqiqada</option>
-              <option value={15}>Har 15 daqiqada</option>
-              <option value={30}>Har 30 daqiqada</option>
-              <option value={60}>Har 1 soatda</option>
+              <option value={1}>{t("crm.interval1m")}</option>
+              <option value={5}>{t("crm.interval5m")}</option>
+              <option value={15}>{t("crm.interval15m")}</option>
+              <option value={30}>{t("crm.interval30m")}</option>
+              <option value={60}>{t("crm.interval60m")}</option>
             </select>
             <button
               type="button"
@@ -342,34 +370,32 @@ export const PaymentsPanel: React.FC = () => {
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${crmSyncing ? "animate-spin" : ""}`} />
-              {crmSyncing ? "Import qilinmoqda..." : "Hozir import qilish"}
+              {crmSyncing ? t("crm.importing") : t("crm.importNow")}
             </button>
           </div>
         </div>
 
         {settings.last_sync_error && (
           <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
-            Oxirgi Auto-Sync xatosi: {settings.last_sync_error}
+            {t("crm.lastSyncError", { error: settings.last_sync_error })}
           </div>
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="md:col-span-3">
             <label className="block text-[11px] font-medium text-slate-600 mb-1">
-              Google Sheets havolasi (Anyone with the link → Viewer)
+              {t("crm.sheetUrlLabel")}
             </label>
             <input
               type="url"
-              placeholder="https://docs.google.com/spreadsheets/d/.../edit?usp=sharing"
+              placeholder={t("crm.sheetUrlPlaceholder")}
               value={settings.google_sheet_url ?? ""}
               onChange={(e) => setSettings((prev) => ({ ...prev, google_sheet_url: e.target.value }))}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
             />
           </div>
           <div className="md:col-span-2 text-xs text-slate-600 bg-white/80 border border-slate-200 rounded-lg px-3 py-2">
-            Yangi foydalanuvchilar uchun parol avtomatik yaratiladi: Familiya + Ism bosh harflari +
-            telefon raqamining oxirgi 9 raqami (14 kun ichida o&apos;zgartirilishi shart). Mavjud
-            foydalanuvchilar paroli o&apos;zgartirilmaydi.
+            {t("crm.passwordRuleNote")}
           </div>
           <div className="flex items-center gap-4 text-xs text-slate-700">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -378,7 +404,7 @@ export const PaymentsPanel: React.FC = () => {
                 checked={importAttendance}
                 onChange={(e) => setImportAttendance(e.target.checked)}
               />
-              Davomatni import qilish
+              {t("crm.importAttendance")}
             </label>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -386,7 +412,7 @@ export const PaymentsPanel: React.FC = () => {
                 checked={importPayments}
                 onChange={(e) => setImportPayments(e.target.checked)}
               />
-              To&apos;lovlarni import qilish
+              {t("crm.importPayments")}
             </label>
           </div>
         </div>
@@ -395,7 +421,7 @@ export const PaymentsPanel: React.FC = () => {
           <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 pt-2">
             {Object.entries(crmResult).map(([k, v]) => (
               <div key={k} className="bg-white border border-emerald-200 rounded-lg p-2 text-center">
-                <div className="text-sm font-bold text-emerald-700">{v}</div>
+                <div className="text-sm font-bold text-emerald-700">{formatNumber(v)}</div>
                 <div className="text-[10px] uppercase text-slate-500">{k}</div>
               </div>
             ))}
@@ -406,23 +432,23 @@ export const PaymentsPanel: React.FC = () => {
           <div className="bg-white border border-indigo-200 rounded-xl overflow-hidden mt-3">
             <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/50">
               <div className="text-xs font-semibold text-slate-900">
-                Yangi import qilingan foydalanuvchilar ({crmCredentials.length})
+                {t("crm.importedUsersTitle", { count: crmCredentials.length })}
               </div>
               <button
                 type="button"
                 onClick={handleDownloadCredentialsCsv}
                 className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" /> CSV yuklab olish
+                <Download className="w-3.5 h-3.5" /> {t("crm.downloadCsv")}
               </button>
             </div>
             <div className="overflow-x-auto max-h-64 overflow-y-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200 sticky top-0">
                   <tr>
-                    <th className="px-3 py-2">F.I.Sh</th>
-                    <th className="px-3 py-2">Login</th>
-                    <th className="px-3 py-2">Parol</th>
+                    <th className="px-3 py-2">{t("crm.colFullName")}</th>
+                    <th className="px-3 py-2">{t("crm.colLogin")}</th>
+                    <th className="px-3 py-2">{t("crm.colPassword")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -434,7 +460,7 @@ export const PaymentsPanel: React.FC = () => {
                         {cred.password_type === "random" ? (
                           <span className="inline-flex items-center gap-1.5">
                             <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
-                              random password
+                              {t("crm.randomPasswordBadge")}
                             </span>
                             {cred.random_password && (
                               <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-900 font-mono select-all">
@@ -444,7 +470,7 @@ export const PaymentsPanel: React.FC = () => {
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-medium">
-                            initial password
+                            {t("crm.initialPasswordBadge")}
                           </span>
                         )}
                       </td>
@@ -462,10 +488,10 @@ export const PaymentsPanel: React.FC = () => {
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
             <Receipt className="w-4 h-4 text-indigo-600" />
-            Talabalardan kelib tushgan to&apos;lov cheklari
+            {t("receipts.title")}
             {pendingCount > 0 && (
               <span className="px-2 py-0.5 rounded-full text-xs bg-amber-100 text-amber-800 font-bold">
-                {pendingCount} ta kutilmoqda
+                {t("receipts.pendingBadge", { count: pendingCount })}
               </span>
             )}
           </div>
@@ -480,11 +506,21 @@ export const PaymentsPanel: React.FC = () => {
                   <span className="font-normal text-slate-400">({r.student_email})</span>
                 </div>
                 <div className="text-slate-600">
-                  <strong>{Number(r.amount).toLocaleString()} so&apos;m</strong> • {r.billing_month} •{" "}
-                  {r.group_name} • Usul: <span className="uppercase">{r.payment_method}</span>
-                  {r.reference_id && <> • Ref: <code>{r.reference_id}</code></>}
+                  <strong>{formatMoney(Number(r.amount))}</strong> • {r.billing_month} •{" "}
+                  {r.group_name} • {t("receipts.methodLabel")}{" "}
+                  <span className="uppercase">{r.payment_method}</span>
+                  {r.reference_id && (
+                    <>
+                      {" "}
+                      • {t("receipts.refLabel")} <code>{r.reference_id}</code>
+                    </>
+                  )}
                 </div>
-                {r.student_note && <div className="text-slate-500">Izoh: {r.student_note}</div>}
+                {r.student_note && (
+                  <div className="text-slate-500">
+                    {t("receipts.noteLabel", { note: r.student_note })}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -494,7 +530,7 @@ export const PaymentsPanel: React.FC = () => {
                     onClick={() => void openReceiptPreview(r)}
                     className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Eye className="w-3.5 h-3.5" /> Chekni ko&apos;rish
+                    <Eye className="w-3.5 h-3.5" /> {t("receipts.viewReceipt")}
                   </button>
                 )}
 
@@ -505,7 +541,7 @@ export const PaymentsPanel: React.FC = () => {
                       onClick={() => void handleApproveReceipt(r)}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Check className="w-3.5 h-3.5" /> Tasdiqlash
+                      <Check className="w-3.5 h-3.5" /> {t("receipts.approve")}
                     </button>
                     <button
                       type="button"
@@ -515,7 +551,7 @@ export const PaymentsPanel: React.FC = () => {
                       }}
                       className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" /> Rad etish
+                      <X className="w-3.5 h-3.5" /> {t("receipts.reject")}
                     </button>
                   </>
                 ) : (
@@ -526,16 +562,14 @@ export const PaymentsPanel: React.FC = () => {
                         : "bg-rose-100 text-rose-700"
                     }`}
                   >
-                    {r.review_status === "approved" ? "Tasdiqlangan" : "Rad etilgan"}
+                    {r.review_status === "approved" ? t("receipts.approved") : t("receipts.rejected")}
                   </span>
                 )}
               </div>
             </div>
           ))}
           {receipts.length === 0 && (
-            <div className="p-6 text-center text-xs text-slate-400">
-              Hali talabalardan to&apos;lov cheklari kelib tushmagan.
-            </div>
+            <div className="p-6 text-center text-xs text-slate-400">{t("receipts.empty")}</div>
           )}
         </div>
       </div>
@@ -548,7 +582,7 @@ export const PaymentsPanel: React.FC = () => {
         >
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-sm text-slate-900 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-indigo-600" /> Auto-Block & To&apos;lov Rekvizitlari
+              <Lock className="w-4 h-4 text-indigo-600" /> {t("settings.title")}
             </h2>
             <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
               <input
@@ -558,14 +592,14 @@ export const PaymentsPanel: React.FC = () => {
                   setSettings((prev) => ({ ...prev, auto_block_enabled: e.target.checked }))
                 }
               />
-              Auto-Block ON
+              {t("settings.autoBlockOn")}
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Kutish sanasi (har oyning)
+                {t("settings.dueDayLabel")}
               </label>
               <input
                 type="number"
@@ -580,11 +614,11 @@ export const PaymentsPanel: React.FC = () => {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Onlayn to&apos;lov havolasi (Click/Payme)
+                {t("settings.paymentLinkLabel")}
               </label>
               <input
                 type="url"
-                placeholder="https://payme.uz/... (ixtiyoriy)"
+                placeholder={t("settings.paymentLinkPlaceholder")}
                 value={settings.payment_link ?? ""}
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, payment_link: e.target.value }))
@@ -596,12 +630,11 @@ export const PaymentsPanel: React.FC = () => {
 
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1 flex items-center gap-1">
-              <CreditCard className="w-3.5 h-3.5 text-indigo-600" /> Talabalarga ko&apos;rinadigan to&apos;lov
-              yo&apos;riqnomasi (Karta raqami / MChJ)
+              <CreditCard className="w-3.5 h-3.5 text-indigo-600" /> {t("settings.instructionsLabel")}
             </label>
             <textarea
               rows={2}
-              placeholder="Masalan: Uzcard 8600 0000 0000 0000 (Edu Center) — to'lov qilib chekini yuklang."
+              placeholder={t("settings.instructionsPlaceholder")}
               value={settings.payment_instructions ?? ""}
               onChange={(e) =>
                 setSettings((prev) => ({ ...prev, payment_instructions: e.target.value }))
@@ -612,11 +645,11 @@ export const PaymentsPanel: React.FC = () => {
 
           <div className="pt-3 border-t border-slate-100 space-y-2.5">
             <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> Google Sheets Database URL
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> {t("settings.sheetDbUrl")}
             </div>
             <input
               type="url"
-              placeholder="https://docs.google.com/spreadsheets/d/.../edit#gid=0"
+              placeholder={t("settings.sheetDbPlaceholder")}
               value={settings.google_sheet_url ?? ""}
               onChange={(e) =>
                 setSettings((prev) => ({ ...prev, google_sheet_url: e.target.value }))
@@ -626,11 +659,11 @@ export const PaymentsPanel: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {(
                 [
-                  ["email_column", "Email col"],
-                  ["status_column", "Status col"],
-                  ["month_column", "Month col"],
-                  ["amount_column", "Amount col"],
-                  ["group_code_column", "Group col"],
+                  ["email_column", t("settings.colEmail")],
+                  ["status_column", t("settings.colStatus")],
+                  ["month_column", t("settings.colMonth")],
+                  ["amount_column", t("settings.colAmount")],
+                  ["group_code_column", t("settings.colGroup")],
                 ] as const
               ).map(([key, label]) => (
                 <div key={key}>
@@ -650,7 +683,7 @@ export const PaymentsPanel: React.FC = () => {
               type="submit"
               className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Save className="w-3.5 h-3.5" /> Save Settings
+              <Save className="w-3.5 h-3.5" /> {t("settings.saveBtn")}
             </button>
             <button
               type="button"
@@ -659,10 +692,10 @@ export const PaymentsPanel: React.FC = () => {
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-              Sync Google Sheets
+              {t("settings.syncSheetBtn")}
             </button>
             <label className="px-3.5 py-2 bg-white border border-slate-300 hover:border-indigo-400 text-slate-700 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" /> Import CSV
+              <Upload className="w-3.5 h-3.5" /> {t("settings.importCsvBtn")}
               <input type="file" accept=".csv" className="hidden" onChange={handleCsvUpload} />
             </label>
           </div>
@@ -671,11 +704,9 @@ export const PaymentsPanel: React.FC = () => {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="space-y-2">
             <h3 className="font-semibold text-sm text-slate-900 flex items-center gap-1.5">
-              <Webhook className="w-4 h-4 text-indigo-600" /> Tashqi tizimlar / Telegram Bot Webhook
+              <Webhook className="w-4 h-4 text-indigo-600" /> {t("webhook.title")}
             </h3>
-            <p className="text-xs text-slate-600">
-              Click, Payme, Telegram bot yoki CRM orqali to&apos;lovlarni avtomatik yuborish uchun:
-            </p>
+            <p className="text-xs text-slate-600">{t("webhook.description")}</p>
             <pre className="bg-slate-950 text-emerald-300 p-3 rounded-lg text-[11px] overflow-x-auto">
 {`POST /api/v1/webhooks/payments
 Header: X-Payment-Secret: ${settings.webhook_secret || "..."}
@@ -692,13 +723,15 @@ Body: {
           {settings.last_synced_at && (
             <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 space-y-1">
               <div className="font-semibold flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Oxirgi Google Sheets sinxron:{" "}
-                {new Date(settings.last_synced_at).toLocaleString()}
+                <CheckCircle2 className="w-4 h-4" /> {t("webhook.lastSyncTitle")}{" "}
+                {formatDateTime(settings.last_synced_at)}
               </div>
               <div>
-                Yangilandi: {String(settings.last_sync_summary.synced_rows ?? 0)} | To&apos;langan:{" "}
-                {String(settings.last_sync_summary.paid_or_exempt ?? 0)} | To&apos;lanmagan:{" "}
-                {String(settings.last_sync_summary.unpaid_or_partial ?? 0)}
+                {t("webhook.lastSyncStats", {
+                  synced: formatNumber(Number(settings.last_sync_summary.synced_rows ?? 0)),
+                  paid: formatNumber(Number(settings.last_sync_summary.paid_or_exempt ?? 0)),
+                  unpaid: formatNumber(Number(settings.last_sync_summary.unpaid_or_partial ?? 0)),
+                })}
               </div>
             </div>
           )}
@@ -709,10 +742,10 @@ Body: {
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="font-semibold text-sm text-slate-800">
-            Student Payment Status & Lesson Access ({items.length})
+            {t("table.title", { count: items.length })}
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-500">Billing Month:</span>
+            <span className="text-slate-500">{t("table.billingMonth")}</span>
             <input
               type="month"
               value={month}
@@ -726,11 +759,11 @@ Body: {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3">Student</th>
-                <th className="px-4 py-3">Group</th>
-                <th className="px-4 py-3">Payment ({month})</th>
-                <th className="px-4 py-3">Access Override</th>
-                <th className="px-4 py-3">Live Access</th>
+                <th className="px-4 py-3">{t("table.colStudent")}</th>
+                <th className="px-4 py-3">{t("table.colGroup")}</th>
+                <th className="px-4 py-3">{t("table.colPayment", { month })}</th>
+                <th className="px-4 py-3">{t("table.colOverride")}</th>
+                <th className="px-4 py-3">{t("table.colLiveAccess")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -759,13 +792,15 @@ Body: {
                           : "bg-amber-50 border-amber-300 text-amber-800"
                       }`}
                     >
-                      <option value="paid">PAID (To&apos;langan)</option>
-                      <option value="unpaid">UNPAID (To&apos;lanmagan)</option>
-                      <option value="partial">PARTIAL (Qisman)</option>
-                      <option value="exempt">EXEMPT (Ozod / Grant)</option>
+                      <option value="paid">{t("table.statusPaid")}</option>
+                      <option value="unpaid">{t("table.statusUnpaid")}</option>
+                      <option value="partial">{t("table.statusPartial")}</option>
+                      <option value="exempt">{t("table.statusExempt")}</option>
                     </select>
                     {item.source && (
-                      <div className="text-[10px] text-slate-400 mt-0.5">via {item.source}</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {t("table.viaSource", { source: item.source })}
+                      </div>
                     )}
                   </td>
                   <td className="px-4 py-3">
@@ -779,19 +814,21 @@ Body: {
                       }
                       className="px-2.5 py-1 rounded-md border border-slate-300 bg-white text-xs"
                     >
-                      <option value="auto">Auto ({settings.default_due_day}-sana qoidasi)</option>
-                      <option value="force_unlock">Force Unlock (Ochiq qoldirish)</option>
-                      <option value="force_lock">Force Lock (Darhol bloklash)</option>
+                      <option value="auto">
+                        {t("table.overrideAuto", { day: settings.default_due_day })}
+                      </option>
+                      <option value="force_unlock">{t("table.overrideForceUnlock")}</option>
+                      <option value="force_lock">{t("table.overrideForceLock")}</option>
                     </select>
                   </td>
                   <td className="px-4 py-3">
                     {item.is_currently_blocked ? (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-semibold">
-                        <Lock className="w-3 h-3" /> BLOCKED
+                        <Lock className="w-3 h-3" /> {t("table.blocked")}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-semibold">
-                        <Unlock className="w-3 h-3" /> OPEN
+                        <Unlock className="w-3 h-3" /> {t("table.open")}
                       </span>
                     )}
                   </td>
@@ -800,7 +837,7 @@ Body: {
               {items.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                    No active student enrollments yet.
+                    {t("table.empty")}
                   </td>
                 </tr>
               )}
@@ -814,10 +851,12 @@ Body: {
         <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-slate-900">To&apos;lov chekini rad etish</h3>
+              <h3 className="font-semibold text-sm text-slate-900">{t("rejectModal.title")}</h3>
               <button
                 type="button"
                 onClick={() => setRejectingReceipt(null)}
+                title={t("rejectModal.close")}
+                aria-label={t("rejectModal.close")}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -827,20 +866,19 @@ Body: {
               <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
                 <div className="font-semibold text-slate-900">{rejectingReceipt.student_name}</div>
                 <div>
-                  {Number(rejectingReceipt.amount).toLocaleString()} so&apos;m •{" "}
-                  {rejectingReceipt.billing_month}
+                  {formatMoney(Number(rejectingReceipt.amount))} • {rejectingReceipt.billing_month}
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-700">
-                  Rad etish sababi (talabaga ko&apos;rinadi)
+                  {t("rejectModal.reasonLabel")}
                 </label>
                 <div className="flex flex-wrap gap-1.5 pb-1">
                   {[
-                    "Chek rasmi xira, qayta yuklang",
-                    "Summa to'liq emas",
-                    "To'lov oyi noto'g'ri tanlangan",
+                    t("rejectModal.presetBlurry"),
+                    t("rejectModal.presetIncomplete"),
+                    t("rejectModal.presetWrongMonth"),
                   ].map((preset) => (
                     <button
                       key={preset}
@@ -858,7 +896,7 @@ Body: {
                   maxLength={500}
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
-                  placeholder="Sababni kiriting..."
+                  placeholder={t("rejectModal.placeholder")}
                   className="w-full p-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
               </div>
@@ -869,14 +907,14 @@ Body: {
                   onClick={() => setRejectingReceipt(null)}
                   className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
-                  Bekor qilish
+                  {t("rejectModal.cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={submittingReject}
                   className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold cursor-pointer"
                 >
-                  {submittingReject ? "Yuborilmoqda..." : "Chekni rad etish"}
+                  {submittingReject ? t("rejectModal.submitting") : t("rejectModal.submit")}
                 </button>
               </div>
             </form>
@@ -896,6 +934,8 @@ Body: {
                   URL.revokeObjectURL(previewBlob.url);
                   setPreviewBlob(null);
                 }}
+                title={t("previewModal.close")}
+                aria-label={t("previewModal.close")}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -903,9 +943,17 @@ Body: {
             </div>
             <div className="p-4 bg-slate-100 flex justify-center max-h-[75vh] overflow-auto">
               {previewBlob.mime === "application/pdf" ? (
-                <iframe title="Receipt PDF" src={previewBlob.url} className="w-full h-[65vh] border-0" />
+                <iframe
+                  title={t("previewModal.pdfTitle")}
+                  src={previewBlob.url}
+                  className="w-full h-[65vh] border-0"
+                />
               ) : (
-                <img src={previewBlob.url} alt="Payment receipt" className="max-w-full rounded-lg" />
+                <img
+                  src={previewBlob.url}
+                  alt={t("previewModal.imgAlt")}
+                  className="max-w-full rounded-lg"
+                />
               )}
             </div>
           </div>

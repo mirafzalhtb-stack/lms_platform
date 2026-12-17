@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { CreditCard, ExternalLink, Receipt, Send, UploadCloud, X } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import { paymentsApi, type StudentPaymentInfoDTO } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatMoney } from "../../core/format";
 import type { StudyGroup } from "../../types/lms";
 import { safeHttpUrl } from "../../utils/sanitize";
 
@@ -19,6 +21,7 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
   onClose,
   onSubmitted,
 }) => {
+  const { t } = useTranslation("student");
   const { notify } = useToast();
   const [info, setInfo] = useState<StudentPaymentInfoDTO | null>(null);
   const [groupId, setGroupId] = useState(defaultGroupId ?? groups[0]?.id ?? "");
@@ -58,7 +61,7 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
       if (receiptFile) form.append("receipt_file", receiptFile);
 
       await paymentsApi.submitStudentReceipt(form);
-      notify("To'lov cheki yuborildi! Admin tasdiqlashi bilan darsliklar ochiladi.", "success");
+      notify(t("paymentModal.toastSubmitted"), "success");
       setAmount("");
       setReferenceId("");
       setNote("");
@@ -66,7 +69,7 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
       await loadInfo();
       onSubmitted?.();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Chekni yuborishda xatolik."), "error");
+      notify(getApiErrorMessage(err, t("paymentModal.toastSubmitError")), "error");
     } finally {
       setSubmitting(false);
     }
@@ -78,9 +81,15 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="font-semibold text-slate-900 flex items-center gap-2">
             <Receipt className="w-5 h-5 text-indigo-600" />
-            To&apos;lov ma&apos;lumotini / chekini yuborish
+            {t("paymentModal.title")}
           </h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("paymentModal.close")}
+            title={t("paymentModal.close")}
+            className="text-slate-400 hover:text-slate-700 cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -89,8 +98,8 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
           {(info?.payment_instructions || info?.payment_link) && (
             <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2 text-xs">
               <div className="font-semibold text-indigo-900 flex items-center gap-1.5">
-                <CreditCard className="w-4 h-4" /> To&apos;lov rekvizitlari (har oyning{" "}
-                {info.default_due_day}-sanasigacha)
+                <CreditCard className="w-4 h-4" />{" "}
+                {t("paymentModal.paymentDetailsTitle", { dueDay: info.default_due_day })}
               </div>
               {info.payment_instructions && (
                 <p className="text-indigo-950 whitespace-pre-wrap">{info.payment_instructions}</p>
@@ -102,7 +111,7 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-indigo-700 font-semibold underline"
                 >
-                  Onlayn to&apos;lov sahifasiga o&apos;tish <ExternalLink className="w-3.5 h-3.5" />
+                  {t("paymentModal.onlinePaymentLink")} <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
             </div>
@@ -111,13 +120,15 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Guruh</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {t("paymentModal.groupLabel")}
+                </label>
                 <select
                   value={groupId}
                   onChange={(e) => setGroupId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 >
-                  <option value="">Barcha guruhlarim uchun</option>
+                  <option value="">{t("paymentModal.allMyGroups")}</option>
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name} ({g.code})
@@ -126,7 +137,9 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">To&apos;lov oyi</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {t("paymentModal.billingMonthLabel")}
+                </label>
                 <input
                   type="month"
                   required
@@ -139,7 +152,9 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Summa (so&apos;m)</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {t("paymentModal.amountLabel")}
+                </label>
                 <input
                   type="number"
                   required
@@ -151,23 +166,27 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">To&apos;lov usuli</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {t("paymentModal.paymentMethodLabel")}
+                </label>
                 <select
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 >
-                  <option value="click">Click</option>
-                  <option value="payme">Payme</option>
-                  <option value="uzum">Uzum</option>
-                  <option value="card_transfer">Karta o&apos;tkazma</option>
-                  <option value="cash">Naqd (kassa)</option>
+                  <option value="click">{t("paymentModal.methods.click")}</option>
+                  <option value="payme">{t("paymentModal.methods.payme")}</option>
+                  <option value="uzum">{t("paymentModal.methods.uzum")}</option>
+                  <option value="card_transfer">{t("paymentModal.methods.cardTransfer")}</option>
+                  <option value="cash">{t("paymentModal.methods.cash")}</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Chek / Transaksiya ID</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {t("paymentModal.referenceIdLabel")}
+                </label>
                 <input
-                  placeholder="Ixtiyoriy"
+                  placeholder={t("paymentModal.optionalPlaceholder")}
                   value={referenceId}
                   onChange={(e) => setReferenceId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -177,11 +196,11 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Chek rasmi yoki PDF (skrinshot)
+                {t("paymentModal.receiptUploadLabel")}
               </label>
               <label className="flex items-center justify-center gap-2 p-4 border-2 border-dashed border-slate-300 hover:border-indigo-400 rounded-xl cursor-pointer text-xs text-slate-600 bg-slate-50">
                 <UploadCloud className="w-4 h-4 text-indigo-600" />
-                <span>{receiptFile ? receiptFile.name : "Chek rasmini (.jpg, .png) yoki .pdf tanlang"}</span>
+                <span>{receiptFile ? receiptFile.name : t("paymentModal.receiptDropzoneText")}</span>
                 <input
                   type="file"
                   accept=".jpg,.jpeg,.png,.pdf"
@@ -192,7 +211,7 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
             </div>
 
             <input
-              placeholder="Qo'shimcha izoh (ixtiyoriy)..."
+              placeholder={t("paymentModal.notePlaceholder")}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -204,14 +223,17 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
                 disabled={submitting}
                 className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
               >
-                <Send className="w-4 h-4" /> {submitting ? "Yuborilmoqda..." : "Chekni yuborish"}
+                <Send className="w-4 h-4" />{" "}
+                {submitting ? t("paymentModal.submitting") : t("paymentModal.submitButton")}
               </button>
             </div>
           </form>
 
           {info && info.receipts.length > 0 && (
             <div className="pt-4 border-t border-slate-200 space-y-2">
-              <div className="text-xs font-semibold text-slate-700">Yuborilgan cheklarim tarixi</div>
+              <div className="text-xs font-semibold text-slate-700">
+                {t("paymentModal.historyTitle")}
+              </div>
               <div className="space-y-1.5">
                 {info.receipts.map((r) => (
                   <div
@@ -220,9 +242,13 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
                   >
                     <div>
                       <div className="font-medium text-slate-900">
-                        {r.billing_month} • {Number(r.amount).toLocaleString()} so&apos;m ({r.group_name})
+                        {r.billing_month} • {formatMoney(r.amount)} ({r.group_name})
                       </div>
-                      {r.review_note && <div className="text-[11px] text-slate-500">Admin: {r.review_note}</div>}
+                      {r.review_note && (
+                        <div className="text-[11px] text-slate-500">
+                          {t("paymentModal.adminNotePrefix", { note: r.review_note })}
+                        </div>
+                      )}
                     </div>
                     <span
                       className={`px-2 py-0.5 rounded-full font-semibold text-[10px] uppercase ${
@@ -234,10 +260,10 @@ export const PaymentSubmitModal: React.FC<PaymentSubmitModalProps> = ({
                       }`}
                     >
                       {r.review_status === "approved"
-                        ? "Tasdiqlangan"
+                        ? t("paymentModal.status.approved")
                         : r.review_status === "rejected"
-                          ? "Rad etilgan"
-                          : "Tekshirilmoqda"}
+                          ? t("paymentModal.status.rejected")
+                          : t("paymentModal.status.pending")}
                     </span>
                   </div>
                 ))}

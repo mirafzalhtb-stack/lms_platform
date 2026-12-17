@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { FileCode2, FileText, Film, Image as ImageIcon, UploadCloud } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 interface FileDropzoneProps {
   accept: string;
@@ -18,6 +19,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
   progress = 0,
   onFilesSelected,
 }) => {
+  const { t } = useTranslation("viewers");
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -65,7 +67,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
 
       <div className="flex items-center justify-center gap-1.5 text-sm font-medium text-slate-700">
         <UploadCloud className="w-4 h-4 text-indigo-600" />
-        <span>Drag & drop files here, or click to browse</span>
+        <span>{t("dropzone.prompt")}</span>
       </div>
       <p className="text-xs text-slate-500 mt-1">{helperText}</p>
 
@@ -77,7 +79,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
               style={{ width: `${progress}%` }}
             />
           </div>
-          <p className="text-xs text-indigo-600 mt-1">Uploading... {progress}%</p>
+          <p className="text-xs text-indigo-600 mt-1">{t("dropzone.uploading", { progress })}</p>
         </div>
       )}
     </div>

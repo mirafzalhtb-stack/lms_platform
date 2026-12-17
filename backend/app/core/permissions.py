@@ -29,6 +29,7 @@ FeatureFlag = Literal[
 
 PASSWORD_CHANGE_ALLOWED_PATHS = {
     "/api/v1/auth/me",
+    "/api/v1/auth/me/preferences",
     "/api/v1/auth/change-password",
     "/api/v1/auth/refresh",
     "/api/v1/auth/logout",
@@ -36,6 +37,7 @@ PASSWORD_CHANGE_ALLOWED_PATHS = {
 
 MFA_SETUP_ALLOWED_PATHS = {
     "/api/v1/auth/me",
+    "/api/v1/auth/me/preferences",
     "/api/v1/auth/mfa/setup",
     "/api/v1/auth/mfa/enable",
     "/api/v1/auth/change-password",

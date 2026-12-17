@@ -513,6 +513,13 @@ export const authApi = {
     const { data } = await apiClient.get<AuthUser>("/auth/me");
     return data;
   },
+  updatePreferences: async (preferred_language: "uz" | "ru" | "en") => {
+    const { data } = await apiClient.patch<{ preferred_language: "uz" | "ru" | "en" }>(
+      "/auth/me/preferences",
+      { preferred_language }
+    );
+    return data;
+  },
   changePassword: async (payload: {
     current_password: string;
     new_password: string;

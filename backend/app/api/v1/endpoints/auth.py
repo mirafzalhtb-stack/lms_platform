@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import uuid
+from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
@@ -719,8 +720,24 @@ async def get_me(
         "full_name": current_user.full_name,
         "phone": current_user.phone,
         "role": current_user.role,
+        "preferred_language": getattr(current_user, "preferred_language", None) or "uz",
         "must_change_password": current_user.must_change_password,
         "mfa_enabled": bool(current_user.mfa_enabled),
         "mfa_required": current_user.role in MFA_REQUIRED_ROLES,
         "features": features.__dict__ if features else None,
     }
+
+
+class UpdatePreferencesRequest(BaseModel):
+    preferred_language: Literal["uz", "ru", "en"]
+
+
+@router.patch("/me/preferences")
+async def update_my_preferences(
+    body: UpdatePreferencesRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    current_user.preferred_language = body.preferred_language
+    await db.commit()
+    return {"preferred_language": current_user.preferred_language}

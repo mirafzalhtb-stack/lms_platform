@@ -10,21 +10,14 @@ import {
   User as UserIcon,
   X,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { getApiErrorMessage } from "../../api/client";
 import { lmsApi, type ScheduleEntryItem } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
 import type { StudyGroup } from "../../types/lms";
 
-const DAYS = [
-  { full: "Dushanba", short: "Du" },
-  { full: "Seshanba", short: "Se" },
-  { full: "Chorshanba", short: "Ch" },
-  { full: "Payshanba", short: "Pa" },
-  { full: "Juma", short: "Ju" },
-  { full: "Shanba", short: "Sh" },
-  { full: "Yakshanba", short: "Ya" },
-];
+const DAY_INDICES = [0, 1, 2, 3, 4, 5, 6] as const;
 
 interface SubjectTheme {
   card: string;
@@ -100,8 +93,8 @@ const SUBJECT_PALETTE: SubjectTheme[] = [
   },
 ];
 
-function getSubjectLabel(item: ScheduleEntryItem): string {
-  return (item.subject || item.course_title || "Umumiy").trim();
+function getSubjectLabel(item: ScheduleEntryItem, fallback: string): string {
+  return (item.subject || item.course_title || fallback).trim();
 }
 
 function getSubjectTheme(subject: string): SubjectTheme {
@@ -134,9 +127,12 @@ function shortTeacherName(fullName: string | null): string {
 
 export const SchedulePage: React.FC = () => {
   const { user } = useAuth();
+  const { t } = useTranslation(["schedule", "common"]);
   const { notify } = useToast();
   const canEdit =
     user?.role === "super_admin" || user?.role === "admin" || user?.role === "teacher";
+
+  const generalSubject = t("schedule:generalSubject");
 
   const [entries, setEntries] = useState<ScheduleEntryItem[]>([]);
   const [groups, setGroups] = useState<StudyGroup[]>([]);
@@ -185,20 +181,20 @@ export const SchedulePage: React.FC = () => {
       });
       setRoomOrLink("");
       setNote("");
-      notify("Dars jadvali qo'shildi.", "success");
+      notify(t("schedule:toast.added"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "Jadval qo'shib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("schedule:toast.addError")), "error");
     }
   };
 
   const handleDelete = async (id: string) => {
     try {
       await lmsApi.deleteSchedule(id);
-      notify("Jadval o'chirildi.", "success");
+      notify(t("schedule:toast.deleted"), "success");
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "O'chirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("schedule:toast.deleteError")), "error");
     }
   };
 
@@ -206,13 +202,13 @@ export const SchedulePage: React.FC = () => {
   const subjectStats = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of entries) {
-      const label = getSubjectLabel(item);
+      const label = getSubjectLabel(item, generalSubject);
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count, theme: getSubjectTheme(name) }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [entries]);
+  }, [entries, generalSubject]);
 
   const teacherOptions = useMemo(() => {
     const set = new Set<string>();
@@ -232,12 +228,14 @@ export const SchedulePage: React.FC = () => {
 
   const filteredEntries = useMemo(() => {
     return entries.filter((item) => {
-      if (selectedSubject !== "all" && getSubjectLabel(item) !== selectedSubject) return false;
+      if (selectedSubject !== "all" && getSubjectLabel(item, generalSubject) !== selectedSubject) {
+        return false;
+      }
       if (selectedTeacher !== "all" && item.teacher_name !== selectedTeacher) return false;
       if (selectedRoom !== "all" && item.room_or_link !== selectedRoom) return false;
       return true;
     });
-  }, [entries, selectedSubject, selectedTeacher, selectedRoom]);
+  }, [entries, selectedSubject, selectedTeacher, selectedRoom, generalSubject]);
 
   const hasSunday = filteredEntries.some((e) => e.day_of_week === 6);
   const visibleDayIndices = hasSunday ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4, 5];
@@ -255,10 +253,10 @@ export const SchedulePage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <CalendarDays className="w-5 h-5 text-indigo-600" />
-            Raspisaniya (Dars jadvali)
+            {t("schedule:title")}
           </h1>
           <p className="text-xs text-slate-500">
-            Jami {filteredEntries.length} ta dars • Fanlar ranglar bilan ajratilgan
+            {t("schedule:subtitle", { count: filteredEntries.length })}
           </p>
         </div>
 
@@ -269,10 +267,10 @@ export const SchedulePage: React.FC = () => {
               onChange={(e) => setSelectedTeacher(e.target.value)}
               className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
             >
-              <option value="all">Barcha ustozlar</option>
-              {teacherOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+              <option value="all">{t("schedule:filters.allTeachers")}</option>
+              {teacherOptions.map((teacher) => (
+                <option key={teacher} value={teacher}>
+                  {teacher}
                 </option>
               ))}
             </select>
@@ -283,7 +281,7 @@ export const SchedulePage: React.FC = () => {
               onChange={(e) => setSelectedRoom(e.target.value)}
               className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
             >
-              <option value="all">Barcha xonalar</option>
+              <option value="all">{t("schedule:filters.allRooms")}</option>
               {roomOptions.map((r) => (
                 <option key={r} value={r}>
                   {r}
@@ -299,9 +297,9 @@ export const SchedulePage: React.FC = () => {
               className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
                 viewMode === "board" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
               }`}
-              title="Kunlar bo'yicha ixcham ko'rinish"
+              title={t("schedule:views.boardTitle")}
             >
-              <LayoutGrid className="w-3.5 h-3.5" /> Kunlik
+              <LayoutGrid className="w-3.5 h-3.5" /> {t("schedule:views.board")}
             </button>
             <button
               type="button"
@@ -309,9 +307,9 @@ export const SchedulePage: React.FC = () => {
               className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
                 viewMode === "matrix" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
               }`}
-              title="Soatlar bo'yicha jadval (matritsa)"
+              title={t("schedule:views.matrixTitle")}
             >
-              <Table2 className="w-3.5 h-3.5" /> Jadval
+              <Table2 className="w-3.5 h-3.5" /> {t("schedule:views.matrix")}
             </button>
           </div>
 
@@ -322,7 +320,7 @@ export const SchedulePage: React.FC = () => {
               className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               {showAddForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {showAddForm ? "Yopish" : "Dars qo'shish"}
+              {showAddForm ? t("common:close") : t("schedule:addLesson")}
             </button>
           )}
         </div>
@@ -340,7 +338,7 @@ export const SchedulePage: React.FC = () => {
                 : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
             }`}
           >
-            Barchasi ({entries.length})
+            {t("schedule:filters.allCount", { count: entries.length })}
           </button>
           {subjectStats.map(({ name, count, theme }) => {
             const active = selectedSubject === name;
@@ -375,14 +373,16 @@ export const SchedulePage: React.FC = () => {
           className="bg-white border border-indigo-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end shadow-xs"
         >
           <div className="lg:col-span-2">
-            <label className="block text-[11px] font-medium text-slate-600 mb-1">Guruh</label>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              {t("schedule:form.group")}
+            </label>
             <select
               required
               value={groupId}
               onChange={(e) => setGroupId(e.target.value)}
               className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
             >
-              <option value="">Guruhni tanlang...</option>
+              <option value="">{t("schedule:form.selectGroup")}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name} ({g.code})
@@ -392,22 +392,26 @@ export const SchedulePage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 mb-1">Kun</label>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              {t("schedule:form.day")}
+            </label>
             <select
               value={dayOfWeek}
               onChange={(e) => setDayOfWeek(Number(e.target.value))}
               className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
             >
-              {DAYS.map((d, idx) => (
-                <option key={d.full} value={idx}>
-                  {d.full}
+              {DAY_INDICES.map((idx) => (
+                <option key={idx} value={idx}>
+                  {t(`schedule:days.${idx}.full`)}
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 mb-1">Vaqt</label>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              {t("schedule:form.time")}
+            </label>
             <div className="flex gap-1">
               <input
                 type="time"
@@ -427,9 +431,11 @@ export const SchedulePage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 mb-1">Xona / Havola</label>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              {t("schedule:form.roomOrLink")}
+            </label>
             <input
-              placeholder="Xona 2 / Zoom"
+              placeholder={t("schedule:form.roomPlaceholder")}
               value={roomOrLink}
               onChange={(e) => setRoomOrLink(e.target.value)}
               className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
@@ -440,7 +446,7 @@ export const SchedulePage: React.FC = () => {
             type="submit"
             className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Saqlash
+            <Plus className="w-3.5 h-3.5" /> {t("common:save")}
           </button>
         </form>
       )}
@@ -453,12 +459,12 @@ export const SchedulePage: React.FC = () => {
           } gap-2.5`}
         >
           {visibleDayIndices.map((dayIdx) => {
-            const day = DAYS[dayIdx];
+            const dayFull = t(`schedule:days.${dayIdx}.full`);
             const isToday = dayIdx === todayIdx;
             const dayItems = filteredEntries.filter((e) => e.day_of_week === dayIdx);
             return (
               <div
-                key={day.full}
+                key={dayIdx}
                 className={`bg-white border rounded-xl overflow-hidden flex flex-col ${
                   isToday ? "border-indigo-400 ring-1 ring-indigo-100" : "border-slate-200"
                 }`}
@@ -471,10 +477,10 @@ export const SchedulePage: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-xs">{day.full}</span>
+                    <span className="font-semibold text-xs">{dayFull}</span>
                     {isToday && (
                       <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-white/20">
-                        Bugun
+                        {t("schedule:today")}
                       </span>
                     )}
                   </div>
@@ -489,10 +495,12 @@ export const SchedulePage: React.FC = () => {
 
                 <div className="p-2 space-y-1.5 flex-1">
                   {dayItems.length === 0 ? (
-                    <p className="text-[11px] text-slate-400 text-center py-6">Dars yo&apos;q</p>
+                    <p className="text-[11px] text-slate-400 text-center py-6">
+                      {t("schedule:noClasses")}
+                    </p>
                   ) : (
                     dayItems.map((item) => {
-                      const subject = getSubjectLabel(item);
+                      const subject = getSubjectLabel(item, generalSubject);
                       const theme = getSubjectTheme(subject);
                       return (
                         <div
@@ -509,7 +517,8 @@ export const SchedulePage: React.FC = () => {
                                 type="button"
                                 onClick={() => void handleDelete(item.id)}
                                 className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                                title="O'chirish"
+                                title={t("common:delete")}
+                                aria-label={t("common:delete")}
                               >
                                 <Trash2 className="w-3 h-3" />
                               </button>
@@ -564,7 +573,9 @@ export const SchedulePage: React.FC = () => {
           <table className="w-full text-left border-collapse min-w-[780px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                <th className="px-3 py-2.5 font-semibold w-28 border-r border-slate-200">Vaqt</th>
+                <th className="px-3 py-2.5 font-semibold w-28 border-r border-slate-200">
+                  {t("schedule:form.time")}
+                </th>
                 {visibleDayIndices.map((dayIdx) => {
                   const isToday = dayIdx === todayIdx;
                   return (
@@ -574,8 +585,10 @@ export const SchedulePage: React.FC = () => {
                         isToday ? "bg-indigo-50 text-indigo-700" : ""
                       }`}
                     >
-                      {DAYS[dayIdx].full}
-                      {isToday && <span className="ml-1 text-[10px] font-bold">(Bugun)</span>}
+                      {t(`schedule:days.${dayIdx}.full`)}
+                      {isToday && (
+                        <span className="ml-1 text-[10px] font-bold">({t("schedule:today")})</span>
+                      )}
                     </th>
                   );
                 })}
@@ -597,7 +610,7 @@ export const SchedulePage: React.FC = () => {
                         className="p-1.5 border-r last:border-r-0 border-slate-100 space-y-1"
                       >
                         {cellItems.map((item) => {
-                          const subject = getSubjectLabel(item);
+                          const subject = getSubjectLabel(item, generalSubject);
                           const theme = getSubjectTheme(subject);
                           return (
                             <div
@@ -613,7 +626,8 @@ export const SchedulePage: React.FC = () => {
                                     type="button"
                                     onClick={() => void handleDelete(item.id)}
                                     className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                    title="O'chirish"
+                                    title={t("common:delete")}
+                                    aria-label={t("common:delete")}
                                   >
                                     <Trash2 className="w-3 h-3" />
                                   </button>
@@ -644,7 +658,7 @@ export const SchedulePage: React.FC = () => {
                     colSpan={visibleDayIndices.length + 1}
                     className="px-4 py-10 text-center text-xs text-slate-400"
                   >
-                    Tanlangan filtr bo&apos;yicha darslar topilmadi.
+                    {t("schedule:noFilteredClasses")}
                   </td>
                 </tr>
               )}

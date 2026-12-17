@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Send } from "lucide-react";
 import { lmsApi, type AssignmentDetail, type IeltsQuestionDTO } from "../../../api/endpoints";
 
@@ -7,6 +8,7 @@ interface IeltsSubmissionFormProps {
 }
 
 export const IeltsSubmissionForm: React.FC<IeltsSubmissionFormProps> = ({ assignment }) => {
+  const { t } = useTranslation("student");
   const [answers, setAnswers] = useState<Record<string, Record<string, unknown>>>({});
   const [submitted, setSubmitted] = useState(false);
 
@@ -87,11 +89,11 @@ export const IeltsSubmissionForm: React.FC<IeltsSubmissionFormProps> = ({ assign
             rows={8}
             value={text}
             onChange={(e) => setAnswer(q.id, { text: e.target.value })}
-            placeholder="Write your IELTS response here..."
+            placeholder={t("ielts.writingPlaceholder")}
             className="w-full p-3 border border-slate-300 rounded-lg text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <div className={`text-xs font-medium ${words >= minWords ? "text-emerald-600" : "text-amber-600"}`}>
-            Word count: {words} / {minWords} recommended minimum
+            {t("ielts.wordCount", { words, min: minWords })}
           </div>
         </div>
       );
@@ -103,7 +105,7 @@ export const IeltsSubmissionForm: React.FC<IeltsSubmissionFormProps> = ({ assign
         type="text"
         value={String(current.value ?? "")}
         onChange={(e) => setAnswer(q.id, { value: e.target.value })}
-        placeholder="Type your answer..."
+        placeholder={t("ielts.answerPlaceholder")}
         className="mt-2 w-full max-w-md px-3 py-2 border border-slate-300 rounded-lg text-sm"
       />
     );
@@ -113,7 +115,7 @@ export const IeltsSubmissionForm: React.FC<IeltsSubmissionFormProps> = ({ assign
     <form onSubmit={handleSubmit} className="space-y-6">
       {submitted && (
         <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700">
-          Your IELTS answers have been submitted successfully!
+          {t("ielts.submittedSuccess")}
         </div>
       )}
 
@@ -135,9 +137,16 @@ export const IeltsSubmissionForm: React.FC<IeltsSubmissionFormProps> = ({ assign
               <div key={q.id} className="p-4 rounded-xl border border-slate-200">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="text-xs font-semibold text-indigo-600 uppercase">
-                    Q{idx + 1} • {q.question_type.replaceAll("_", " ")}
+                    {t("ielts.questionHeader", {
+                      num: idx + 1,
+                      type: t(`ielts.questionTypes.${q.question_type}`, {
+                        defaultValue: q.question_type.replaceAll("_", " "),
+                      }),
+                    })}
                   </span>
-                  <span className="text-xs text-slate-400">{q.points} pt(s)</span>
+                  <span className="text-xs text-slate-400">
+                    {t("ielts.points", { count: q.points })}
+                  </span>
                 </div>
                 <p className="text-sm text-slate-900 font-medium">{q.prompt}</p>
                 {renderQuestionControl(q)}
@@ -152,7 +161,7 @@ export const IeltsSubmissionForm: React.FC<IeltsSubmissionFormProps> = ({ assign
           type="submit"
           className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
         >
-          <Send className="w-4 h-4" /> Submit IELTS Answers
+          <Send className="w-4 h-4" /> {t("ielts.submitButton")}
         </button>
       </div>
     </form>

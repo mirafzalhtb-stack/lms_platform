@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Trophy } from "lucide-react";
 import { lmsApi } from "../../api/endpoints";
 import { GroupLeaderboardPanel } from "../../components/analytics/GroupLeaderboardPanel";
 import type { StudyGroup } from "../../types/lms";
 
 export const StudentLeaderboardPage: React.FC = () => {
+  const { t } = useTranslation("student");
   const [groups, setGroups] = useState<StudyGroup[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -20,7 +22,7 @@ export const StudentLeaderboardPage: React.FC = () => {
   }, []);
 
   if (loading) {
-    return <div className="p-10 text-center text-sm text-slate-400">Yuklanmoqda...</div>;
+    return <div className="p-10 text-center text-sm text-slate-400">{t("leaderboard.loading")}</div>;
   }
 
   return (
@@ -29,10 +31,10 @@ export const StudentLeaderboardPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <Trophy className="w-6 h-6 text-amber-500" />
-            Guruh Reytingi
+            {t("leaderboard.title")}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Guruhdoshlaringiz orasidagi umumiy ball, vazifalar va faollik reytingingiz.
+            {t("leaderboard.subtitle")}
           </p>
         </div>
 
@@ -60,7 +62,7 @@ export const StudentLeaderboardPage: React.FC = () => {
         <GroupLeaderboardPanel groupId={selectedGroupId} />
       ) : (
         <div className="bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-sm text-slate-400">
-          Siz hali hech qanday guruhga yozilmagansiz.
+          {t("leaderboard.emptyGroups")}
         </div>
       )}
     </div>

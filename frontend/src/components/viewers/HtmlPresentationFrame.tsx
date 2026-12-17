@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, RefreshCw, ShieldCheck } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { lmsApi } from "../../api/endpoints";
 
 interface HtmlPresentationFrameProps {
@@ -11,22 +12,23 @@ export const HtmlPresentationFrame: React.FC<HtmlPresentationFrameProps> = ({
   materialId,
   title,
 }) => {
+  const { t } = useTranslation("viewers");
   const containerRef = useRef<HTMLDivElement>(null);
   const [renderUrl, setRenderUrl] = useState<string | null>(null);
   const [sandboxAttr, setSandboxAttr] = useState("allow-scripts allow-forms");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [hasError, setHasError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const launch = async () => {
     setLoading(true);
-    setError(null);
+    setHasError(false);
     try {
       const data = await lmsApi.launchPresentation(materialId);
       setRenderUrl(data.render_url);
       setSandboxAttr(data.recommended_sandbox_attr || "allow-scripts allow-forms");
     } catch {
-      setError("Failed to launch sandboxed HTML presentation.");
+      setHasError(true);
     } finally {
       setLoading(false);
     }
@@ -61,7 +63,7 @@ export const HtmlPresentationFrame: React.FC<HtmlPresentationFrameProps> = ({
           <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="text-sm font-medium truncate">{title}</span>
           <span className="text-[11px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
-            Sandboxed HTML
+            {t("presentation.sandboxedBadge")}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -69,7 +71,8 @@ export const HtmlPresentationFrame: React.FC<HtmlPresentationFrameProps> = ({
             type="button"
             onClick={() => void launch()}
             className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
-            title="Reload presentation"
+            title={t("presentation.reload")}
+            aria-label={t("presentation.reload")}
           >
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -80,11 +83,11 @@ export const HtmlPresentationFrame: React.FC<HtmlPresentationFrameProps> = ({
           >
             {isFullscreen ? (
               <>
-                <Minimize2 className="w-3.5 h-3.5" /> Exit Fullscreen
+                <Minimize2 className="w-3.5 h-3.5" /> {t("presentation.exitFullscreen")}
               </>
             ) : (
               <>
-                <Maximize2 className="w-3.5 h-3.5" /> Fullscreen
+                <Maximize2 className="w-3.5 h-3.5" /> {t("presentation.fullscreen")}
               </>
             )}
           </button>
@@ -94,15 +97,15 @@ export const HtmlPresentationFrame: React.FC<HtmlPresentationFrameProps> = ({
       <div className={`relative w-full bg-slate-100 ${isFullscreen ? "flex-1" : "h-[600px]"}`}>
         {loading && (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-500">
-            Loading interactive presentation...
+            {t("presentation.loading")}
           </div>
         )}
-        {error && (
+        {hasError && (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-rose-600 p-4">
-            {error}
+            {t("presentation.launchError")}
           </div>
         )}
-        {!loading && !error && renderUrl && (
+        {!loading && !hasError && renderUrl && (
           <iframe
             title={title}
             src={renderUrl}

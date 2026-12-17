@@ -25,18 +25,21 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { centerApi } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
+import { LanguageSwitcher } from "../ui/LanguageSwitcher";
 
-const ROLE_LABELS = {
-  super_admin: { label: "Super Admin", color: "text-purple-600" },
-  admin: { label: "Admin", color: "text-indigo-600" },
-  teacher: { label: "O'qituvchi", color: "text-blue-600" },
-  student: { label: "Talaba", color: "text-emerald-600" },
+const ROLE_COLORS = {
+  super_admin: "text-purple-600",
+  admin: "text-indigo-600",
+  teacher: "text-blue-600",
+  student: "text-emerald-600",
 };
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, logout } = useAuth();
+  const { t } = useTranslation(["nav", "common"]);
   const location = useLocation();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
@@ -70,30 +73,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     user.role === "super_admin" || user.role === "admin"
       ? [
           {
-            heading: "BOSHQARUV PANELI",
+            key: "adminPanel",
+            heading: t("nav:headings.adminPanel"),
             items: [
               {
                 to: "/admin",
-                label: user.role === "super_admin" ? "Super Admin Panel" : "Admin Panel",
+                label:
+                  user.role === "super_admin"
+                    ? t("nav:items.superAdminPanel")
+                    : t("nav:items.adminPanel"),
                 icon: ShieldCheck,
               },
-              { to: "/finance", label: "Moliya", icon: Wallet },
-              { to: "/requests", label: "Arizalar", icon: ClipboardList },
-              { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
-              { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
+              { to: "/finance", label: t("nav:items.finance"), icon: Wallet },
+              { to: "/requests", label: t("nav:items.requests"), icon: ClipboardList },
+              { to: "/notifications", label: t("nav:items.notifications"), icon: Bell },
+              { to: "/security", label: t("nav:items.security"), icon: ShieldCheck },
             ],
           },
           {
-            heading: "KONTENT & NAZORAT",
+            key: "contentControl",
+            heading: t("nav:headings.contentControl"),
             items: [
-              { to: "/courses", label: "Kurslar", icon: BookCopy },
-              { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
-              { to: "/analytics", label: "Ko'rsatkichlar & Qaydnoma", icon: BarChart3 },
+              { to: "/courses", label: t("nav:items.courses"), icon: BookCopy },
+              { to: "/schedule", label: t("nav:items.schedule"), icon: CalendarDays },
+              { to: "/analytics", label: t("nav:items.analytics"), icon: BarChart3 },
               ...(user.role === "super_admin"
                 ? [
-                    { to: "/quiz-bank", label: "Savollar banki", icon: Database },
-                    { to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked },
-                    { to: "/audit-logs", label: "Audit jurnali", icon: FileClock },
+                    { to: "/quiz-bank", label: t("nav:items.quizBank"), icon: Database },
+                    { to: "/templates", label: t("nav:items.templates"), icon: BookMarked },
+                    { to: "/audit-logs", label: t("nav:items.auditLogs"), icon: FileClock },
                   ]
                 : []),
             ],
@@ -102,78 +110,86 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       : user.role === "teacher"
         ? [
             {
-              heading: "MASHG'ULOTLAR",
+              key: "classes",
+              heading: t("nav:headings.classes"),
               items: [
-                { to: "/teacher", label: "Mening guruhlarim", icon: LayoutDashboard },
-                { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
-                { to: "/analytics", label: "Ko'rsatkichlar & Qaydnoma", icon: BarChart3 },
+                { to: "/teacher", label: t("nav:items.myGroups"), icon: LayoutDashboard },
+                { to: "/schedule", label: t("nav:items.schedule"), icon: CalendarDays },
+                { to: "/analytics", label: t("nav:items.analytics"), icon: BarChart3 },
               ],
             },
             {
-              heading: "KONTENT & BAZA",
+              key: "contentBase",
+              heading: t("nav:headings.contentBase"),
               items: [
-                { to: "/courses", label: "Kurslar", icon: BookCopy },
-                { to: "/quiz-bank", label: "Savollar banki", icon: Database },
-                { to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked },
+                { to: "/courses", label: t("nav:items.courses"), icon: BookCopy },
+                { to: "/quiz-bank", label: t("nav:items.quizBank"), icon: Database },
+                { to: "/templates", label: t("nav:items.templates"), icon: BookMarked },
               ],
             },
             {
-              heading: "ALOQA",
+              key: "communication",
+              heading: t("nav:headings.communication"),
               items: [
-                { to: "/requests", label: "Arizalar", icon: ClipboardList },
-                { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
-                { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
+                { to: "/requests", label: t("nav:items.requests"), icon: ClipboardList },
+                { to: "/notifications", label: t("nav:items.notifications"), icon: Bell },
+                { to: "/security", label: t("nav:items.security"), icon: ShieldCheck },
               ],
             },
           ]
         : [
             {
-              heading: "O'QUV JARAYONI",
+              key: "learning",
+              heading: t("nav:headings.learning"),
               items: [
-                { to: "/student", label: "Mening kurslarim", icon: BookOpen },
-                { to: "/student/leaderboard", label: "Guruh Reytingi", icon: Trophy },
-                { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
+                { to: "/student", label: t("nav:items.myCourses"), icon: BookOpen },
+                { to: "/student/leaderboard", label: t("nav:items.leaderboard"), icon: Trophy },
+                { to: "/schedule", label: t("nav:items.schedule"), icon: CalendarDays },
               ],
             },
             {
-              heading: "MUROJAAT & E'LONLAR",
+              key: "requestsAnnouncements",
+              heading: t("nav:headings.requestsAnnouncements"),
               items: [
-                { to: "/requests", label: "Arizalarim", icon: ClipboardList },
-                { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
-                { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
+                { to: "/requests", label: t("nav:items.myRequests"), icon: ClipboardList },
+                { to: "/notifications", label: t("nav:items.notifications"), icon: Bell },
+                { to: "/security", label: t("nav:items.security"), icon: ShieldCheck },
               ],
             },
           ];
 
-  const roleMeta = ROLE_LABELS[user.role];
+  const roleMeta = {
+    label: t(`nav:roles.${user.role}`),
+    color: ROLE_COLORS[user.role],
+  };
 
   const breadcrumbTitle = location.pathname.startsWith("/courses")
-    ? "Kurslar"
+    ? t("nav:breadcrumbs.courses")
     : location.pathname.startsWith("/schedule")
-      ? "Raspisaniya"
+      ? t("nav:breadcrumbs.schedule")
       : location.pathname.startsWith("/requests")
-        ? "Arizalar"
+        ? t("nav:breadcrumbs.requests")
         : location.pathname.startsWith("/notifications")
-          ? "Bildirishnomalar"
+          ? t("nav:breadcrumbs.notifications")
           : location.pathname.startsWith("/analytics")
-            ? "Talabalar ko'rsatkichi"
+            ? t("nav:breadcrumbs.analytics")
             : location.pathname.startsWith("/quiz-bank")
-              ? "Savollar banki"
+              ? t("nav:breadcrumbs.quizBank")
               : location.pathname.startsWith("/templates")
-                ? "Topshiriqlar bazasi"
-              : location.pathname.startsWith("/finance")
-                ? "Moliya"
-                : location.pathname.startsWith("/audit-logs")
-                  ? "Audit jurnali"
-                : location.pathname.startsWith("/security")
-                  ? "Xavfsizlik (MFA)"
-                  : location.pathname.startsWith("/student/leaderboard")
-                ? "Guruh Reytingi"
-                : location.pathname.startsWith("/admin")
-                  ? "Boshqaruv paneli"
-                  : location.pathname.startsWith("/teacher")
-                    ? "O'qituvchi paneli"
-                    : "Talaba paneli";
+                ? t("nav:breadcrumbs.templates")
+                : location.pathname.startsWith("/finance")
+                  ? t("nav:breadcrumbs.finance")
+                  : location.pathname.startsWith("/audit-logs")
+                    ? t("nav:breadcrumbs.auditLogs")
+                    : location.pathname.startsWith("/security")
+                      ? t("nav:breadcrumbs.security")
+                      : location.pathname.startsWith("/student/leaderboard")
+                        ? t("nav:breadcrumbs.leaderboard")
+                        : location.pathname.startsWith("/admin")
+                          ? t("nav:breadcrumbs.admin")
+                          : location.pathname.startsWith("/teacher")
+                            ? t("nav:breadcrumbs.teacher")
+                            : t("nav:breadcrumbs.student");
 
   return (
     <div className="min-h-screen flex bg-[#f6f8fc] text-slate-900">
@@ -202,15 +218,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <GraduationCap className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="font-semibold text-xs text-white truncate">LMS Platform</div>
-              <div className="text-[10px] text-slate-400 truncate">Learning Management</div>
+              <div className="font-semibold text-xs text-white truncate">{t("nav:brand.title")}</div>
+              <div className="text-[10px] text-slate-400 truncate">{t("nav:brand.subtitle")}</div>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
             className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-            aria-label="Menyuni yopish"
+            aria-label={t("nav:closeMenu")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -218,7 +234,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         <nav className="flex-1 p-3 space-y-5 overflow-y-auto">
           {navSections.map((sec) => (
-            <div key={sec.heading} className="space-y-1">
+            <div key={sec.key} className="space-y-1">
               <div className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                 {sec.heading}
               </div>
@@ -252,31 +268,37 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {user.role === "teacher" && user.features && (
             <div className="pt-4 border-t border-slate-800/80 px-2.5 space-y-2">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                RUXSAT ETILGAN MODULLAR
+                {t("nav:permittedModules.heading")}
               </div>
               <div className="space-y-1.5 text-[11px]">
                 <div className="flex items-center justify-between text-slate-400">
                   <span className="flex items-center gap-1.5">
-                    <Code2 className="w-3.5 h-3.5" /> Python
+                    <Code2 className="w-3.5 h-3.5" /> {t("nav:permittedModules.python")}
                   </span>
                   <span className={user.features.python_compiler_enabled ? "text-emerald-400" : "text-slate-600"}>
-                    {user.features.python_compiler_enabled ? "ON" : "OFF"}
+                    {user.features.python_compiler_enabled
+                      ? t("nav:permittedModules.on")
+                      : t("nav:permittedModules.off")}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span className="flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5" /> IELTS
+                    <BookOpen className="w-3.5 h-3.5" /> {t("nav:permittedModules.ielts")}
                   </span>
                   <span className={user.features.ielts_module_enabled ? "text-emerald-400" : "text-slate-600"}>
-                    {user.features.ielts_module_enabled ? "ON" : "OFF"}
+                    {user.features.ielts_module_enabled
+                      ? t("nav:permittedModules.on")
+                      : t("nav:permittedModules.off")}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span className="flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5" /> Video Upload
+                    <Users className="w-3.5 h-3.5" /> {t("nav:permittedModules.videoUpload")}
                   </span>
                   <span className={user.features.server_video_upload_enabled ? "text-emerald-400" : "text-slate-600"}>
-                    {user.features.server_video_upload_enabled ? "ON" : "OFF"}
+                    {user.features.server_video_upload_enabled
+                      ? t("nav:permittedModules.on")
+                      : t("nav:permittedModules.off")}
                   </span>
                 </div>
               </div>
@@ -293,7 +315,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             }}
             className="w-full py-2 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" /> Chiqish
+            <LogOut className="w-3.5 h-3.5" /> {t("nav:logout")}
           </button>
         </div>
       </aside>
@@ -307,7 +329,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
-              aria-label="Menyuni ochish"
+              aria-label={t("nav:openMenu")}
               aria-expanded={mobileMenuOpen}
             >
               <Menu className="w-5 h-5" />
@@ -318,8 +340,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               onClick={() => setDesktopSidebarHidden((v) => !v)}
               className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
-              title={desktopSidebarHidden ? "Menyuni ko'rsatish" : "Menyuni yashirish"}
-              aria-label={desktopSidebarHidden ? "Menyuni ko'rsatish" : "Menyuni yashirish"}
+              title={desktopSidebarHidden ? t("nav:showSidebar") : t("nav:hideSidebar")}
+              aria-label={desktopSidebarHidden ? t("nav:showSidebar") : t("nav:hideSidebar")}
             >
               {desktopSidebarHidden ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -329,22 +351,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </button>
 
             <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
-              <span className="hidden sm:inline">LMS</span>
+              <span className="hidden sm:inline">{t("nav:brand.short")}</span>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline shrink-0" />
               <span className="font-semibold text-slate-800 truncate">{breadcrumbTitle}</span>
             </div>
 
             <div className="hidden md:flex items-center gap-2 ml-4 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-400 w-64">
               <Search className="w-3.5 h-3.5" />
-              <span>Qidirish...</span>
+              <span>{t("common:searchPlaceholder")}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <LanguageSwitcher compact />
             <Link
               to="/notifications"
               className="relative p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 transition"
-              title="Bildirishnomalar"
+              title={t("nav:items.notifications")}
+              aria-label={t("nav:items.notifications")}
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -358,7 +382,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="text-[11px] flex items-center justify-end gap-1.5">
                 <span className={roleMeta.color}>{roleMeta.label}</span>
                 <span className="text-slate-300">•</span>
-                <span className="text-emerald-600 font-medium">Online</span>
+                <span className="text-emerald-600 font-medium">{t("nav:online")}</span>
               </div>
             </div>
             <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0">

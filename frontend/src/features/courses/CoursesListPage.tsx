@@ -16,10 +16,12 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { getApiErrorMessage } from "../../api/client";
 import { coursesApi, type CourseDTO } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
+import { formatDate } from "../../core/format";
 
 const ENGLISH_6_LEVELS = [
   "Modul 1 — Beginner (A1)",
@@ -40,6 +42,7 @@ const COURSE_BADGE_COLORS = [
 
 export const CoursesListPage: React.FC = () => {
   const { user } = useAuth();
+  const { t } = useTranslation(["courses", "common", "nav"]);
   const { notify } = useToast();
   const navigate = useNavigate();
   const isAdmin = user?.role === "super_admin";
@@ -114,11 +117,11 @@ export const CoursesListPage: React.FC = () => {
       setTitle("");
       setCode("");
       setDescription("");
-      notify("Yangi kurs va modullari yaratildi.", "success");
+      notify(t("courses:toast.created"), "success");
       await load();
       navigate(`/courses/${created.id}`);
     } catch (err) {
-      notify(getApiErrorMessage(err, "Kurs yaratib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses:toast.createError")), "error");
     }
   };
 
@@ -126,11 +129,11 @@ export const CoursesListPage: React.FC = () => {
     if (!deletingCourse) return;
     try {
       await coursesApi.deleteCourse(deletingCourse.id);
-      notify("Kurs o'chirildi.", "success");
+      notify(t("courses:toast.deleted"), "success");
       setDeletingCourse(null);
       await load();
     } catch (err) {
-      notify(getApiErrorMessage(err, "O'chirib bo'lmadi."), "error");
+      notify(getApiErrorMessage(err, t("courses:toast.deleteError")), "error");
     }
   };
 
@@ -139,24 +142,24 @@ export const CoursesListPage: React.FC = () => {
       {/* Header Row with Status Dots */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Kurslar</h1>
+          <h1 className="text-xl font-bold text-slate-900">{t("courses:list.title")}</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            O&apos;quv kurslari, level modullari va umumiy darsliklarni boshqarish
+            {t("courses:list.subtitle")}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            Tasdiqlangan: <strong className="text-slate-900">{activeCount}</strong>
+            {t("courses:status.active")}: <strong className="text-slate-900">{activeCount}</strong>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-rose-500" />
-            Arxiv: <strong className="text-slate-900">{inactiveCount}</strong>
+            {t("courses:status.archived")}: <strong className="text-slate-900">{inactiveCount}</strong>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-blue-500" />
-            Jami: <strong className="text-slate-900">{courses.length}</strong>
+            {t("courses:status.total")}: <strong className="text-slate-900">{courses.length}</strong>
           </span>
         </div>
       </div>
@@ -168,11 +171,12 @@ export const CoursesListPage: React.FC = () => {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Kurslar bo'yicha qidirish..."
+              placeholder={t("courses:list.searchPlaceholder")}
               className="flex-1 px-3.5 py-2 text-xs border border-slate-200 rounded-l-lg focus:outline-none focus:border-blue-500"
             />
             <button
               type="button"
+              aria-label={t("common:search")}
               className="px-3 py-2 bg-blue-600 text-white rounded-r-lg hover:bg-blue-700 cursor-pointer"
             >
               <Search className="w-4 h-4" />
@@ -185,7 +189,7 @@ export const CoursesListPage: React.FC = () => {
               onClick={() => void load()}
               className="px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Yangilash
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> {t("common:refresh")}
             </button>
             {isAdmin && (
               <button
@@ -193,7 +197,7 @@ export const CoursesListPage: React.FC = () => {
                 onClick={() => setShowModal(true)}
                 className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
               >
-                <Plus className="w-4 h-4" /> Yangi kurs
+                <Plus className="w-4 h-4" /> {t("courses:list.newCourse")}
               </button>
             )}
           </div>
@@ -201,12 +205,12 @@ export const CoursesListPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
           <div className="flex items-center gap-1.5">
-            <span className="text-slate-400 mr-1">Holat:</span>
+            <span className="text-slate-400 mr-1">{t("common:status")}:</span>
             {(
               [
-                ["all", "Jami"],
-                ["active", "Tasdiqlangan"],
-                ["inactive", "Arxiv"],
+                ["all", t("courses:status.total")],
+                ["active", t("courses:status.active")],
+                ["inactive", t("courses:status.archived")],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -233,7 +237,7 @@ export const CoursesListPage: React.FC = () => {
                   viewMode === "table" ? "bg-white text-blue-700 shadow-2xs font-medium" : "text-slate-500"
                 }`}
               >
-                <List className="w-3.5 h-3.5" /> Jadval
+                <List className="w-3.5 h-3.5" /> {t("courses:list.viewTable")}
               </button>
               <button
                 type="button"
@@ -242,7 +246,7 @@ export const CoursesListPage: React.FC = () => {
                   viewMode === "cards" ? "bg-white text-blue-700 shadow-2xs font-medium" : "text-slate-500"
                 }`}
               >
-                <LayoutGrid className="w-3.5 h-3.5" /> Kartalar
+                <LayoutGrid className="w-3.5 h-3.5" /> {t("courses:list.viewCards")}
               </button>
             </div>
 
@@ -254,7 +258,7 @@ export const CoursesListPage: React.FC = () => {
                   sortBy === "az" ? "bg-blue-50 text-blue-700 font-medium" : "hover:bg-slate-100"
                 }`}
               >
-                <ArrowDownAZ className="w-3.5 h-3.5" /> A–Z
+                <ArrowDownAZ className="w-3.5 h-3.5" /> {t("courses:list.sortAZ")}
               </button>
               <button
                 type="button"
@@ -263,7 +267,7 @@ export const CoursesListPage: React.FC = () => {
                   sortBy === "za" ? "bg-blue-50 text-blue-700 font-medium" : "hover:bg-slate-100"
                 }`}
               >
-                <ArrowUpAZ className="w-3.5 h-3.5" /> Z–A
+                <ArrowUpAZ className="w-3.5 h-3.5" /> {t("courses:list.sortZA")}
               </button>
               <button
                 type="button"
@@ -272,7 +276,7 @@ export const CoursesListPage: React.FC = () => {
                   sortBy === "newest" ? "bg-blue-50 text-blue-700 font-medium" : "hover:bg-slate-100"
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" /> Eng yangi
+                <Calendar className="w-3.5 h-3.5" /> {t("courses:list.sortNewest")}
               </button>
             </div>
           </div>
@@ -286,14 +290,14 @@ export const CoursesListPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3.5 w-12">№</th>
-                  <th className="px-4 py-3.5">Kurs</th>
-                  <th className="px-4 py-3.5">Mas&apos;ullar</th>
-                  <th className="px-4 py-3.5">O&apos;quvchilar</th>
-                  <th className="px-4 py-3.5">Sana</th>
-                  <th className="px-4 py-3.5">Yaratilgan FIO</th>
-                  <th className="px-4 py-3.5">Holat</th>
-                  <th className="px-4 py-3.5 text-right">Amallar</th>
+                  <th className="px-4 py-3.5 w-12">{t("courses:list.columns.index")}</th>
+                  <th className="px-4 py-3.5">{t("courses:list.columns.course")}</th>
+                  <th className="px-4 py-3.5">{t("courses:list.columns.teachers")}</th>
+                  <th className="px-4 py-3.5">{t("courses:list.columns.students")}</th>
+                  <th className="px-4 py-3.5">{t("courses:list.columns.date")}</th>
+                  <th className="px-4 py-3.5">{t("courses:list.columns.createdBy")}</th>
+                  <th className="px-4 py-3.5">{t("common:status")}</th>
+                  <th className="px-4 py-3.5 text-right">{t("common:actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -318,25 +322,27 @@ export const CoursesListPage: React.FC = () => {
                               {c.title}
                             </div>
                             <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
-                              <span>Modullar: {c.total_modules}</span>
+                              <span>{t("courses:counts.modules", { count: c.total_modules })}</span>
                               <span>•</span>
-                              <span>Darslar: {c.total_lessons}</span>
+                              <span>{t("courses:counts.lessons", { count: c.total_lessons })}</span>
                               <span>•</span>
-                              <span>Materiallar: {c.total_materials}</span>
+                              <span>{t("courses:counts.materials", { count: c.total_materials })}</span>
                               <span>•</span>
-                              <span className="text-blue-600 font-medium">Guruhlar: {c.total_groups}</span>
+                              <span className="text-blue-600 font-medium">
+                                {t("courses:counts.groups", { count: c.total_groups })}
+                              </span>
                             </div>
                           </div>
                         </div>
                       </td>
                       <td className="px-4 py-4">
                         <div className="flex flex-wrap gap-1.5">
-                          {c.teachers.slice(0, 2).map((t) => (
+                          {c.teachers.slice(0, 2).map((teacher) => (
                             <span
-                              key={t}
+                              key={teacher}
                               className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium"
                             >
-                              {t}
+                              {teacher}
                             </span>
                           ))}
                           {c.teachers.length > 2 && (
@@ -345,7 +351,7 @@ export const CoursesListPage: React.FC = () => {
                             </span>
                           )}
                           {c.teachers.length === 0 && (
-                            <span className="text-slate-400 text-[11px]">Biriktirilmagan</span>
+                            <span className="text-slate-400 text-[11px]">{t("courses:list.unassigned")}</span>
                           )}
                         </div>
                       </td>
@@ -356,12 +362,12 @@ export const CoursesListPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-4 py-4 text-slate-600 whitespace-nowrap">
-                        {new Date(c.created_at).toLocaleDateString()}
+                        {formatDate(c.created_at)}
                       </td>
                       <td className="px-4 py-4 text-slate-600">
                         <span className="inline-flex items-center gap-1.5">
                           <UserIcon className="w-3.5 h-3.5 text-slate-400" />
-                          {c.created_by_name || "Super Admin"}
+                          {c.created_by_name || t("nav:roles.super_admin")}
                         </span>
                       </td>
                       <td className="px-4 py-4">
@@ -372,7 +378,7 @@ export const CoursesListPage: React.FC = () => {
                               : "bg-slate-100 text-slate-500"
                           }`}
                         >
-                          {c.is_active ? "Tasdiqlangan" : "Arxiv"}
+                          {c.is_active ? t("courses:status.active") : t("courses:status.archived")}
                         </span>
                       </td>
                       <td className="px-4 py-4 text-right">
@@ -385,7 +391,7 @@ export const CoursesListPage: React.FC = () => {
                             }}
                             className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium cursor-pointer"
                           >
-                            Ochish
+                            {t("common:open")}
                           </button>
                           {isAdmin && (
                             <button
@@ -395,7 +401,8 @@ export const CoursesListPage: React.FC = () => {
                                 setDeletingCourse(c);
                               }}
                               className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="O'chirish"
+                              title={t("common:delete")}
+                              aria-label={t("common:delete")}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -408,8 +415,8 @@ export const CoursesListPage: React.FC = () => {
                 {!loading && filtered.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center text-slate-400">
-                      Hech qanday kurs topilmadi.{" "}
-                      {isAdmin && "Yuqoridagi '+ Yangi kurs' tugmasi orqali kurs yarating."}
+                      {t("courses:list.empty")}{" "}
+                      {isAdmin && t("courses:list.emptyAdminHint")}
                     </td>
                   </tr>
                 )}
@@ -418,7 +425,7 @@ export const CoursesListPage: React.FC = () => {
           </div>
           <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
             <span>
-              Ko&apos;rsatilmoqda: {filtered.length} / {courses.length}
+              {t("courses:list.showing", { shown: filtered.length, total: courses.length })}
             </span>
           </div>
         </div>
@@ -442,12 +449,21 @@ export const CoursesListPage: React.FC = () => {
                     <div>
                       <h3 className="font-semibold text-sm text-slate-900">{c.title}</h3>
                       <p className="text-xs text-slate-500">
-                        {c.total_modules} ta modul • {c.total_lessons} ta dars
+                        {t("courses:cards.modulesLessons", {
+                          modules: c.total_modules,
+                          lessons: c.total_lessons,
+                        })}
                       </p>
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
-                    Tasdiqlangan
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      c.is_active
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {c.is_active ? t("courses:status.active") : t("courses:status.archived")}
                   </span>
                 </div>
 
@@ -464,10 +480,12 @@ export const CoursesListPage: React.FC = () => {
 
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                   <span className="inline-flex items-center gap-1 text-violet-700 font-semibold">
-                    <Users className="w-3.5 h-3.5" /> {c.total_students} o&apos;quvchi
+                    <Users className="w-3.5 h-3.5" />{" "}
+                    {t("courses:cards.studentsCount", { count: c.total_students })}
                   </span>
                   <span className="inline-flex items-center gap-1 text-blue-600 font-medium">
-                    <BookOpen className="w-3.5 h-3.5" /> {c.total_groups} guruh
+                    <BookOpen className="w-3.5 h-3.5" />{" "}
+                    {t("courses:cards.groupsCount", { count: c.total_groups })}
                   </span>
                 </div>
               </div>
@@ -480,10 +498,9 @@ export const CoursesListPage: React.FC = () => {
       {deletingCourse && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-xl">
-            <h3 className="font-semibold text-slate-900">Kursni o&apos;chirish</h3>
+            <h3 className="font-semibold text-slate-900">{t("courses:deleteModal.title")}</h3>
             <p className="text-xs text-slate-600">
-              <strong>{deletingCourse.title}</strong> kursi va uning barcha modullarini
-              o&apos;chirmoqchimisiz?
+              {t("courses:deleteModal.confirm", { title: deletingCourse.title })}
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -491,14 +508,14 @@ export const CoursesListPage: React.FC = () => {
                 onClick={() => setDeletingCourse(null)}
                 className="px-4 py-2 text-xs text-slate-600 cursor-pointer"
               >
-                Bekor qilish
+                {t("common:cancel")}
               </button>
               <button
                 type="button"
                 onClick={() => void handleConfirmDelete()}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
               >
-                Ha, o&apos;chirish
+                {t("courses:deleteModal.confirmButton")}
               </button>
             </div>
           </div>
@@ -510,10 +527,11 @@ export const CoursesListPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-semibold text-slate-900">Yangi kurs yaratish</h2>
+              <h2 className="font-semibold text-slate-900">{t("courses:createModal.title")}</h2>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
+                aria-label={t("common:close")}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -527,26 +545,26 @@ export const CoursesListPage: React.FC = () => {
                   onClick={() => {
                     setTitle("General English (6 Levels)");
                     setCode("ENG");
-                    setDescription("Beginner A1 dan Advanced C1 gacha 6 modulli umumiy ingliz tili kursi");
+                    setDescription(t("courses:createModal.templateDescription"));
                     setModulesText(ENGLISH_6_LEVELS.join("\n"));
                   }}
                   className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" /> English 6-Level shablonini to&apos;ldirish
+                  <Sparkles className="w-3.5 h-3.5" /> {t("courses:createModal.fillTemplate")}
                 </button>
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <input
                   required
-                  placeholder="Kurs nomi (masalan: General English)"
+                  placeholder={t("courses:createModal.titlePlaceholder")}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="col-span-2 px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
                 <input
                   required
-                  placeholder="Kod (ENG)"
+                  placeholder={t("courses:createModal.codePlaceholder")}
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   className="px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase"
@@ -555,7 +573,7 @@ export const CoursesListPage: React.FC = () => {
 
               <textarea
                 rows={2}
-                placeholder="Kurs ta'rifi..."
+                placeholder={t("courses:createModal.descriptionPlaceholder")}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -563,7 +581,7 @@ export const CoursesListPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Modullar / Levellar (har bir qator — bitta modul)
+                  {t("courses:createModal.modulesLabel")}
                 </label>
                 <textarea
                   rows={6}
@@ -579,13 +597,13 @@ export const CoursesListPage: React.FC = () => {
                   onClick={() => setShowModal(false)}
                   className="px-4 py-2 text-sm text-slate-600 cursor-pointer"
                 >
-                  Bekor qilish
+                  {t("common:cancel")}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium cursor-pointer"
                 >
-                  Yaratish
+                  {t("common:create")}
                 </button>
               </div>
             </form>

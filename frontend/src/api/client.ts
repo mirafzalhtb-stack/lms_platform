@@ -1,4 +1,5 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
+import i18n from "../core/i18n";
 
 export const apiClient = axios.create({
   baseURL: "/api/v1",
@@ -10,6 +11,7 @@ apiClient.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  config.headers["Accept-Language"] = i18n.language || "uz";
   return config;
 });
 
@@ -71,14 +73,39 @@ apiClient.interceptors.response.use(
   }
 );
 
-export function getApiErrorMessage(err: unknown, fallback = "Something went wrong."): string {
+export function getApiErrorMessage(err: unknown, fallback?: string): string {
+  const defaultFallback = fallback || i18n.t("errors:UNKNOWN");
   if (axios.isAxiosError(err)) {
-    const detail = (err.response?.data as { detail?: unknown } | undefined)?.detail;
-    if (typeof detail === "string") return detail;
-    if (detail && typeof detail === "object" && "message" in detail && typeof (detail as { message: unknown }).message === "string") {
-      return (detail as { message: string }).message;
+    const data = err.response?.data as
+      | { code?: unknown; message?: unknown; detail?: unknown }
+      | undefined;
+
+    // 1. Prefer stable backend error code -> translate via errors namespace
+    const topCode = typeof data?.code === "string" ? data.code : null;
+    const nestedCode =
+      data?.detail &&
+      typeof data.detail === "object" &&
+      "code" in data.detail &&
+      typeof (data.detail as { code: unknown }).code === "string"
+        ? (data.detail as { code: string }).code
+        : null;
+    const errCode = topCode || nestedCode;
+    if (errCode && i18n.exists(`errors:${errCode}`)) {
+      return i18n.t(`errors:${errCode}`);
+    }
+
+    // 2. Fallback to backend message / detail
+    if (typeof data?.message === "string" && data.message.trim()) return data.message;
+    if (typeof data?.detail === "string" && data.detail.trim()) return data.detail;
+    if (
+      data?.detail &&
+      typeof data.detail === "object" &&
+      "message" in data.detail &&
+      typeof (data.detail as { message: unknown }).message === "string"
+    ) {
+      return (data.detail as { message: string }).message;
     }
   }
-  if (err instanceof Error) return err.message;
-  return fallback;
+  if (err instanceof Error && err.message) return err.message;
+  return defaultFallback;
 }

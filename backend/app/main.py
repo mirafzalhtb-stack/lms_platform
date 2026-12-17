@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +35,7 @@ from app.api.v1.endpoints import (
 )
 from app.core.config import Settings, get_settings, validate_startup_settings
 from app.core.database import get_db
+from app.core.i18n import infer_error_code
 from app.core.observability import configure_json_logging, init_sentry
 from app.core.storage import get_storage_provider
 from app.services.crm_import_service import run_scheduled_crm_sync_tick
@@ -135,27 +137,52 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         )
         return response
 
+    @application.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(_: Request, exc: StarletteHTTPException):
+        if isinstance(exc.detail, dict):
+            code = str(exc.detail.get("code") or infer_error_code(exc.status_code, str(exc.detail)))
+            message = str(exc.detail.get("message") or exc.detail.get("detail") or code)
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"code": code, "message": message, "detail": exc.detail},
+                headers=exc.headers,
+            )
+        msg = str(exc.detail or "")
+        code = infer_error_code(exc.status_code, msg)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": code, "message": msg, "detail": exc.detail},
+            headers=exc.headers,
+        )
+
     @application.exception_handler(IntegrityError)
     async def integrity_error_handler(_: Request, exc: IntegrityError):
         logger.warning("Database integrity error: %s", exc)
+        msg = "Record already exists or violates a relational constraint."
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
-            content={"detail": "Record already exists or violates a relational constraint."},
+            content={"code": "CONFLICT", "message": msg, "detail": msg},
         )
 
     @application.exception_handler(RequestValidationError)
     async def validation_error_handler(_: Request, exc: RequestValidationError):
         return JSONResponse(
             status_code=422,
-            content={"detail": "Validation failed", "errors": exc.errors()},
+            content={
+                "code": "VALIDATION_ERROR",
+                "message": "Validation failed",
+                "detail": "Validation failed",
+                "errors": exc.errors(),
+            },
         )
 
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(_: Request, exc: Exception):
         logger.exception("Unhandled server exception: %s", exc)
+        msg = "Internal server error. Please try again later."
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"detail": "Internal server error. Please try again later."},
+            content={"code": "INTERNAL_ERROR", "message": msg, "detail": msg},
         )
 
     for router in (
