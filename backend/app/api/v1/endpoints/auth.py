@@ -84,6 +84,7 @@ class TokenPairResponse(BaseModel):
 
 class MfaEnableRequest(BaseModel):
     code: str
+    current_refresh_token: str | None = None
 
 
 class MfaVerifyRequest(BaseModel):
@@ -308,29 +309,32 @@ async def enable_mfa(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Verifies a TOTP code, enables MFA, and returns 10 one-time backup codes ONCE."""
-    if bool(current_user.mfa_enabled):
+    """Verifies a TOTP code, enables MFA, revokes other sessions, and returns 10 one-time backup codes ONCE."""
+    user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Account inactive or not found")
+    if bool(user.mfa_enabled):
         raise HTTPException(status_code=400, detail="MFA allaqachon yoqilgan.")
-    if not current_user.mfa_secret_encrypted:
+    if not user.mfa_secret_encrypted:
         raise HTTPException(status_code=400, detail="Avval MFA sozlash (setup) bosqichini bajaring.")
 
     try:
-        secret = decrypt_totp_secret(current_user.mfa_secret_encrypted)
+        secret = decrypt_totp_secret(user.mfa_secret_encrypted)
     except ValueError as exc:
         raise HTTPException(status_code=500, detail="MFA kalitini o'qib bo'lmadi.") from exc
 
     matched_step = verify_totp_code(
         secret,
         body.code,
-        last_used_step=current_user.mfa_last_used_step,
+        last_used_step=user.mfa_last_used_step,
     )
     if matched_step is None:
         await audit(
             db,
-            current_user,
+            user,
             "mfa.verify_failed",
-            ("user", current_user.id),
-            f"{role_label_uz(current_user.role)} {current_user.full_name} MFA yoqishda noto'g'ri kod kiritdi",
+            ("user", user.id),
+            f"{role_label_uz(user.role)} {user.full_name} MFA yoqishda noto'g'ri kod kiritdi",
             changes={"stage": {"old": None, "new": "enable"}},
             request=request,
         )
@@ -338,28 +342,42 @@ async def enable_mfa(
         raise HTTPException(status_code=400, detail="Tasdiqlash kodi noto'g'ri yoki muddati o'tgan.")
 
     now = datetime.now(timezone.utc)
-    current_user.mfa_enabled = True
-    current_user.mfa_last_used_step = matched_step
+    user.mfa_enabled = True
+    user.mfa_last_used_step = matched_step
 
-    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == current_user.id))
+    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == user.id))
     plain_codes = generate_backup_codes(10)
     for code in plain_codes:
         db.add(
             MfaBackupCode(
                 id=uuid.uuid4(),
-                user_id=current_user.id,
+                user_id=user.id,
                 code_hash=hash_password(normalize_backup_code(code)),
                 used_at=None,
                 created_at=now,
             )
         )
 
+    # Revoke all existing refresh tokens of this user except the current session
+    keep_hash = hash_opaque_token(body.current_refresh_token) if body.current_refresh_token else None
+    revoke_stmt = (
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == user.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    if keep_hash:
+        revoke_stmt = revoke_stmt.where(RefreshToken.token_hash != keep_hash)
+    await db.execute(revoke_stmt)
+
     await audit(
         db,
-        current_user,
+        user,
         "mfa.enable",
-        ("user", current_user.id),
-        f"{role_label_uz(current_user.role)} {current_user.full_name} ikki bosqichli tasdiqlashni (MFA) yoqdi",
+        ("user", user.id),
+        f"{role_label_uz(user.role)} {user.full_name} ikki bosqichli tasdiqlashni (MFA) yoqdi",
         changes={
             "mfa_enabled": {"old": False, "new": True},
             "backup_codes": {"old": None, "new": "***"},
@@ -392,7 +410,10 @@ async def verify_mfa_login(
         raise HTTPException(status_code=401, detail="MFA token yaroqsiz yoki muddati tugagan.")
 
     now = datetime.now(timezone.utc)
-    challenge = await db.get(MfaChallenge, challenge_id)
+    # Lock MfaChallenge and User rows so parallel requests cannot reuse the same challenge or TOTP step
+    challenge = await db.scalar(
+        select(MfaChallenge).where(MfaChallenge.id == challenge_id).with_for_update()
+    )
     if (
         not challenge
         or challenge.user_id != user_id
@@ -401,7 +422,7 @@ async def verify_mfa_login(
     ):
         raise HTTPException(status_code=401, detail="MFA token yaroqsiz yoki allaqachon ishlatilgan.")
 
-    user = await db.get(User, user_id)
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
     if not user or not user.is_active or not bool(user.mfa_enabled) or not user.mfa_secret_encrypted:
         raise HTTPException(status_code=401, detail="Foydalanuvchi faol emas yoki MFA yoqilmagan.")
 
@@ -550,51 +571,54 @@ async def disable_mfa(
     db: AsyncSession = Depends(get_db),
 ):
     """Disables MFA for TEACHER/STUDENT accounts after verifying password + current TOTP code."""
-    if current_user.role in MFA_REQUIRED_ROLES:
+    user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Account inactive or not found")
+    if user.role in MFA_REQUIRED_ROLES:
         raise HTTPException(
             status_code=403,
             detail="Administratorlar uchun MFA majburiy — uni o'chirib bo'lmaydi.",
         )
-    if not bool(current_user.mfa_enabled) or not current_user.mfa_secret_encrypted:
+    if not bool(user.mfa_enabled) or not user.mfa_secret_encrypted:
         raise HTTPException(status_code=400, detail="MFA yoqilmagan.")
-    if not verify_password(body.password, current_user.password_hash):
+    if not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=400, detail="Joriy parol noto'g'ri.")
 
     try:
-        secret = decrypt_totp_secret(current_user.mfa_secret_encrypted)
+        secret = decrypt_totp_secret(user.mfa_secret_encrypted)
     except ValueError as exc:
         raise HTTPException(status_code=500, detail="MFA kalitini o'qib bo'lmadi.") from exc
 
     matched_step = verify_totp_code(
         secret,
         body.code,
-        last_used_step=current_user.mfa_last_used_step,
+        last_used_step=user.mfa_last_used_step,
     )
     if matched_step is None:
         await audit(
             db,
-            current_user,
+            user,
             "mfa.verify_failed",
-            ("user", current_user.id),
-            f"{role_label_uz(current_user.role)} {current_user.full_name} MFA o'chirishda noto'g'ri kod kiritdi",
+            ("user", user.id),
+            f"{role_label_uz(user.role)} {user.full_name} MFA o'chirishda noto'g'ri kod kiritdi",
             changes={"stage": {"old": None, "new": "disable"}},
             request=request,
         )
         await db.commit()
         raise HTTPException(status_code=400, detail="Tasdiqlash kodi noto'g'ri.")
 
-    current_user.mfa_enabled = False
-    current_user.mfa_secret_encrypted = None
-    current_user.mfa_last_used_step = None
-    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == current_user.id))
-    await db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == current_user.id))
+    user.mfa_enabled = False
+    user.mfa_secret_encrypted = None
+    user.mfa_last_used_step = None
+    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == user.id))
+    await db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == user.id))
 
     await audit(
         db,
-        current_user,
+        user,
         "mfa.disable",
-        ("user", current_user.id),
-        f"{role_label_uz(current_user.role)} {current_user.full_name} ikki bosqichli tasdiqlashni (MFA) o'chirdi",
+        ("user", user.id),
+        f"{role_label_uz(user.role)} {user.full_name} ikki bosqichli tasdiqlashni (MFA) o'chirdi",
         changes={"mfa_enabled": {"old": True, "new": False}},
         request=request,
     )

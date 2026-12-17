@@ -584,76 +584,78 @@ export const QuizPlayerWorkspace: React.FC<QuizPlayerWorkspaceProps> = ({
           )}
         </div>
 
-        {/* Question breakdown */}
-        <div className="space-y-3">
-          {attempt.questions.map((q) => (
-            <div
-              key={q.question_id}
-              className={`bg-white border rounded-xl p-4 space-y-2 ${
-                q.is_correct
-                  ? "border-emerald-200"
-                  : q.is_partial
-                    ? "border-amber-200"
-                    : "border-rose-200"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="text-sm font-medium text-slate-900">
-                  <span className="font-bold text-slate-500 mr-1.5">#{q.index}.</span>
-                  {q.text}
-                </div>
-                <span
-                  className={`text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${
-                    q.is_correct
-                      ? "bg-emerald-50 text-emerald-700"
-                      : q.is_partial
-                        ? "bg-amber-50 text-amber-700"
-                        : "bg-rose-50 text-rose-700"
-                  }`}
-                >
-                  {t("quizPlayer.awardedPoints", {
-                    awarded: q.awarded_points ?? 0,
-                    total: q.points,
-                  })}
-                </span>
-              </div>
-
-              <div className="text-xs text-slate-600">
-                {t("quizPlayer.yourAnswer")}{" "}
-                <strong className="text-slate-900">
-                  {q.student_answer
-                    ? q.question_type === "true_false" && typeof q.student_answer.value === "boolean"
-                      ? q.student_answer.value
-                        ? t("quizPlayer.trueLabel")
-                        : t("quizPlayer.falseLabel")
-                      : JSON.stringify(
-                          q.student_answer.key ??
-                            q.student_answer.keys ??
-                            q.student_answer.text ??
-                            q.student_answer.value ??
-                            "—"
-                        ).replace(/^"|"$/g, "")
-                    : t("quizPlayer.notAnswered")}
-                </strong>
-              </div>
-
-              {attempt.answers_revealed && q.correct_answer && (
-                <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
-                  <div className="text-emerald-800 font-semibold">
-                    {t("quizPlayer.correctAnswer", {
-                      answer: formatCorrectAnswerForReview(
-                        q,
-                        t("quizPlayer.trueLabel"),
-                        t("quizPlayer.falseLabel")
-                      ),
-                    })}
+        {/* Question breakdown — shown ONLY when answers are revealed by server */}
+        {attempt.answers_revealed && (
+          <div className="space-y-3">
+            {attempt.questions.map((q) => (
+              <div
+                key={q.question_id}
+                className={`bg-white border rounded-xl p-4 space-y-2 ${
+                  q.is_correct
+                    ? "border-emerald-200"
+                    : q.is_partial
+                      ? "border-amber-200"
+                      : "border-rose-200"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-sm font-medium text-slate-900">
+                    <span className="font-bold text-slate-500 mr-1.5">#{q.index}.</span>
+                    {q.text}
                   </div>
-                  {q.explanation && <div className="text-slate-700">{q.explanation}</div>}
+                  <span
+                    className={`text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                      q.is_correct
+                        ? "bg-emerald-50 text-emerald-700"
+                        : q.is_partial
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-rose-50 text-rose-700"
+                    }`}
+                  >
+                    {t("quizPlayer.awardedPoints", {
+                      awarded: q.awarded_points ?? 0,
+                      total: q.points,
+                    })}
+                  </span>
                 </div>
-              )}
-            </div>
-          ))}
-        </div>
+
+                <div className="text-xs text-slate-600">
+                  {t("quizPlayer.yourAnswer")}{" "}
+                  <strong className="text-slate-900">
+                    {q.student_answer
+                      ? q.question_type === "true_false" && typeof q.student_answer.value === "boolean"
+                        ? q.student_answer.value
+                          ? t("quizPlayer.trueLabel")
+                          : t("quizPlayer.falseLabel")
+                        : JSON.stringify(
+                            q.student_answer.key ??
+                              q.student_answer.keys ??
+                              q.student_answer.text ??
+                              q.student_answer.value ??
+                              "—"
+                          ).replace(/^"|"$/g, "")
+                      : t("quizPlayer.notAnswered")}
+                  </strong>
+                </div>
+
+                {q.correct_answer && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
+                    <div className="text-emerald-800 font-semibold">
+                      {t("quizPlayer.correctAnswer", {
+                        answer: formatCorrectAnswerForReview(
+                          q,
+                          t("quizPlayer.trueLabel"),
+                          t("quizPlayer.falseLabel")
+                        ),
+                      })}
+                    </div>
+                    {q.explanation && <div className="text-slate-700">{q.explanation}</div>}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

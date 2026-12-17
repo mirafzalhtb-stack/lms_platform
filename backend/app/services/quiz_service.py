@@ -34,7 +34,8 @@ class QuizSettingsModel(BaseModel):
     time_limit_minutes: int | None = Field(default=None, ge=1, le=480)
     max_attempts: int = Field(default=1, ge=1, le=20)
     pass_score_pct: int = Field(default=60, ge=0, le=100)
-    show_correct_answers: Literal["never", "after_submit", "after_due_date"] = "after_submit"
+    show_correct_answers: Literal["never", "after_submit", "after_due_date"] = "after_due_date"
+    score_policy: Literal["last", "best", "first"] = "best"
 
 
 def parse_quiz_settings(assignment: Assignment) -> QuizSettingsModel:
@@ -315,24 +316,54 @@ def can_reveal_correct_answers(
     assignment: Assignment,
     attempt: QuizAttempt,
     now: datetime | None = None,
+    *,
+    attempts_used: int | None = None,
 ) -> bool:
-    """Strictly controls when students may see correct answers and explanations."""
+    """
+    Strictly controls when students may see per-question grading (is_correct /
+    is_partial / awarded_points) and correct answers / explanations:
+      - Requires attempt.status == 'graded'
+      - Requires show_correct_answers policy to allow it ('after_submit' or 'after_due_date' past due)
+      - AND requires (attempts_used >= max_attempts OR due_at has passed) so students
+        with remaining attempts cannot leak answers for subsequent attempts.
+    """
     if attempt.status != "graded":
         return False
     settings = parse_quiz_settings(assignment)
     if settings.show_correct_answers == "never":
         return False
-    if settings.show_correct_answers == "after_submit":
-        return True
-    if settings.show_correct_answers == "after_due_date":
-        if assignment.due_at is None:
-            return False
+
+    cur = now or datetime.now(timezone.utc)
+    due_passed = False
+    if assignment.due_at is not None:
         due = assignment.due_at
         if due.tzinfo is None:
             due = due.replace(tzinfo=timezone.utc)
-        cur = now or datetime.now(timezone.utc)
-        return cur >= due
-    return False
+        due_passed = cur >= due
+
+    if settings.show_correct_answers == "after_due_date":
+        return due_passed
+
+    # show_correct_answers == "after_submit":
+    # Only reveal once all attempts are exhausted OR the due date has passed.
+    effective_used = attempts_used if attempts_used is not None else attempt.attempt_number
+    attempts_exhausted = effective_used >= settings.max_attempts
+    return attempts_exhausted or due_passed
+
+
+def select_score_by_policy(
+    scores_in_attempt_order: list[Decimal | float],
+    score_policy: str = "best",
+) -> float | None:
+    """Selects effective quiz score according to score_policy ('best' | 'last' | 'first')."""
+    if not scores_in_attempt_order:
+        return None
+    floats = [float(s) for s in scores_in_attempt_order]
+    if score_policy == "first":
+        return floats[0]
+    if score_policy == "last":
+        return floats[-1]
+    return max(floats)
 
 
 def grade_attempt_against_questions(
@@ -459,14 +490,13 @@ def build_attempt_questions_payload(
             "student_answer": answers_map.get(qid),
         }
 
-        if attempt.status == "graded":
-            d = detail_by_qid.get(qid)
-            if d:
-                item["is_correct"] = d.get("is_correct")
-                item["is_partial"] = d.get("is_partial")
-                item["awarded_points"] = d.get("awarded_points")
-
         if reveal_answers:
+            if attempt.status == "graded":
+                d = detail_by_qid.get(qid)
+                if d:
+                    item["is_correct"] = d.get("is_correct")
+                    item["is_partial"] = d.get("is_partial")
+                    item["awarded_points"] = d.get("awarded_points")
             item["correct_answer"] = q.correct_answer_json
             item["explanation"] = q.explanation
 

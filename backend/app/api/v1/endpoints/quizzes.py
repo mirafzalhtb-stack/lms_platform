@@ -12,9 +12,11 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Res
 from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.export_utils import append_safe_xlsx_row
 from app.core.i18n import (
     QUIZ_RESULTS_QUESTION_HEADERS,
     QUIZ_RESULTS_STUDENT_HEADERS,
@@ -37,7 +39,7 @@ from app.models.quiz import QuizAttempt, QuizQuestion
 from app.models.submission import Submission
 from app.models.user import User
 from app.services.audit_service import audit, role_label_uz
-from app.services.lesson_access_service import is_lesson_unlocked_for_group
+from app.services.lesson_access_service import ensure_student_lesson_and_payment_access
 from app.services.quiz_service import (
     GRACE_PERIOD_SECONDS,
     build_attempt_questions_payload,
@@ -47,6 +49,7 @@ from app.services.quiz_service import (
     is_attempt_expired,
     parse_quiz_settings,
     sanitize_and_validate_question_payload,
+    select_score_by_policy,
 )
 
 router = APIRouter(tags=["Quizzes & Question Bank"])
@@ -584,7 +587,7 @@ async def export_quiz_questions_xlsx(
     wb = Workbook()
     ws = wb.active
     ws.title = "Savollar banki"
-    ws.append(_XLSX_HEADERS)
+    append_safe_xlsx_row(ws, _XLSX_HEADERS)
 
     for q in rows:
         opts_by_key = {str(o.get("key")).upper(): str(o.get("label", "")) for o in (q.options_json or [])}
@@ -604,7 +607,7 @@ async def export_quiz_questions_xlsx(
         else:
             correct_str = ""
 
-        ws.append([
+        append_safe_xlsx_row(ws, [
             q.subject,
             q.topic,
             q.difficulty,
@@ -647,24 +650,43 @@ async def _load_quiz_assignment_for_user(
     assignment = await db.get(Assignment, assignment_id)
     if not assignment or assignment.assignment_type != AssignmentType.QUIZ:
         raise HTTPException(status_code=404, detail="Quiz assignment not found")
-    await ensure_group_access(db, user, assignment.group_id, require_teach_access=require_teach_access)
+    await ensure_group_access(
+        db,
+        user,
+        assignment.group_id,
+        require_teach_access=require_teach_access,
+        check_payment_lock=False,
+    )
 
     if user.role == UserRole.STUDENT:
         if not assignment.is_published:
             raise HTTPException(status_code=403, detail="Quiz is not published yet")
-        if assignment.lesson_id is not None:
-            from app.models.group import StudyGroup
-
-            group = await db.get(StudyGroup, assignment.group_id)
-            lesson = await db.get(Lesson, assignment.lesson_id)
-            if group and lesson:
-                unlock = await is_lesson_unlocked_for_group(db, group, lesson)
-                if not unlock.is_unlocked:
-                    raise HTTPException(
-                        status_code=403,
-                        detail=unlock.lock_reason or "Ushbu test biriktirilgan dars hali ochilmagan.",
-                    )
+        await ensure_student_lesson_and_payment_access(
+            db,
+            user.id,
+            assignment.group_id,
+            assignment.lesson_id,
+        )
     return assignment
+
+
+async def _count_student_graded_attempts(
+    db: AsyncSession,
+    assignment_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> int:
+    rows = list(
+        (
+            await db.scalars(
+                select(QuizAttempt).where(
+                    QuizAttempt.assignment_id == assignment_id,
+                    QuizAttempt.student_id == student_id,
+                    QuizAttempt.status == "graded",
+                )
+            )
+        ).all()
+    )
+    return len(rows)
 
 
 @router.get("/quizzes/{assignment_id}/summary")
@@ -722,6 +744,7 @@ async def get_quiz_summary(
         "attempts_remaining": max(0, settings.max_attempts - len(completed)),
         "pass_score_pct": settings.pass_score_pct,
         "show_correct_answers": settings.show_correct_answers,
+        "score_policy": settings.score_policy,
         "open_attempt_id": open_attempt.id if open_attempt else None,
         "open_attempt_remaining_seconds": (
             _remaining_seconds(open_attempt, now) if open_attempt else None
@@ -739,7 +762,9 @@ async def get_quiz_summary(
                 "scaled_score": float(a.scaled_score),
                 "percentage": float(a.percentage),
                 "passed": a.passed,
-                "can_view_answers": can_reveal_correct_answers(assignment, a, now),
+                "can_view_answers": can_reveal_correct_answers(
+                    assignment, a, now, attempts_used=len(completed)
+                ),
             }
             for a in attempts
         ],
@@ -765,6 +790,7 @@ async def start_quiz_attempt(
                     QuizAttempt.student_id == current_user.id,
                 )
                 .order_by(QuizAttempt.attempt_number.desc())
+                .with_for_update()
             )
         ).all()
     )
@@ -792,9 +818,11 @@ async def start_quiz_attempt(
             detail="Test muddati tugagan (due date passed)",
         )
 
-    # 3. Enforce max attempts
-    completed_count = sum(1 for a in existing_attempts if a.status == "graded")
-    if completed_count >= settings.max_attempts:
+    # 3. Enforce max attempts (count both in_progress + graded attempts)
+    used_attempts_count = sum(
+        1 for a in existing_attempts if a.status in ("in_progress", "graded")
+    )
+    if used_attempts_count >= settings.max_attempts:
         raise HTTPException(
             status_code=403,
             detail=f"Maksimal urinishlar soni ({settings.max_attempts}) tugadi",
@@ -870,30 +898,48 @@ async def start_quiz_attempt(
         attempt_number=next_attempt_num,
         status=SubmissionStatus.DRAFT,
     )
-    db.add(sub)
-    await db.flush()
-
     deadline_at = (
         now + timedelta(minutes=settings.time_limit_minutes)
         if settings.time_limit_minutes is not None
         else None
     )
-    attempt = QuizAttempt(
-        assignment_id=assignment.id,
-        submission_id=sub.id,
-        student_id=current_user.id,
-        attempt_number=next_attempt_num,
-        status="in_progress",
-        started_at=now,
-        deadline_at=deadline_at,
-        auto_submitted=False,
-        tab_switch_count=0,
-        question_order_json=question_order,
-        answers_json={},
-        grading_details_json=[],
-    )
-    db.add(attempt)
-    await db.commit()
+    try:
+        db.add(sub)
+        await db.flush()
+        attempt = QuizAttempt(
+            assignment_id=assignment.id,
+            submission_id=sub.id,
+            student_id=current_user.id,
+            attempt_number=next_attempt_num,
+            status="in_progress",
+            started_at=now,
+            deadline_at=deadline_at,
+            auto_submitted=False,
+            tab_switch_count=0,
+            question_order_json=question_order,
+            answers_json={},
+            grading_details_json=[],
+        )
+        db.add(attempt)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing_open = await db.scalar(
+            select(QuizAttempt)
+            .where(
+                QuizAttempt.assignment_id == assignment.id,
+                QuizAttempt.student_id == current_user.id,
+                QuizAttempt.status == "in_progress",
+            )
+            .order_by(QuizAttempt.attempt_number.desc())
+        )
+        if existing_open is None:
+            raise
+        open_qids = [str(e.get("question_id")) for e in (existing_open.question_order_json or [])]
+        open_qmap = await _load_questions_map(db, open_qids)
+        return _serialize_attempt_response(
+            existing_open, assignment, open_qmap, reveal_answers=False, now=now
+        )
 
     return _serialize_attempt_response(
         attempt, assignment, qmap, reveal_answers=False, now=now
@@ -918,6 +964,10 @@ async def autosave_quiz_answers(
     assignment = await db.get(Assignment, attempt.assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="Quiz assignment not found")
+    if current_user.role == UserRole.STUDENT:
+        await ensure_student_lesson_and_payment_access(
+            db, current_user.id, assignment.group_id, assignment.lesson_id
+        )
 
     now = datetime.now(timezone.utc)
 
@@ -930,7 +980,8 @@ async def autosave_quiz_answers(
             attempt, assignment, qmap, sub, now=now, auto_submitted=True
         )
         await db.commit()
-        reveal = can_reveal_correct_answers(assignment, attempt, now)
+        used = await _count_student_graded_attempts(db, assignment.id, current_user.id)
+        reveal = can_reveal_correct_answers(assignment, attempt, now, attempts_used=used)
         return {
             "code": "QUIZ_TIME_OVER",
             "status": "graded",
@@ -981,13 +1032,18 @@ async def submit_quiz_attempt(
     assignment = await db.get(Assignment, attempt.assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="Quiz assignment not found")
+    if current_user.role == UserRole.STUDENT:
+        await ensure_student_lesson_and_payment_access(
+            db, current_user.id, assignment.group_id, assignment.lesson_id
+        )
 
     now = datetime.now(timezone.utc)
     qids = [str(e.get("question_id")) for e in (attempt.question_order_json or [])]
     qmap = await _load_questions_map(db, qids)
 
     if attempt.status == "graded":
-        reveal = can_reveal_correct_answers(assignment, attempt, now)
+        used = await _count_student_graded_attempts(db, assignment.id, current_user.id)
+        reveal = can_reveal_correct_answers(assignment, attempt, now, attempts_used=used)
         return _serialize_attempt_response(
             attempt, assignment, qmap, reveal_answers=reveal, now=now
         )
@@ -1003,7 +1059,7 @@ async def submit_quiz_attempt(
                     merged[qid] = ans_val
             attempt.answers_json = merged
         if body.tab_switch_count is not None:
-            attempt.tab_switch_count = max(attempt.tab_switch_count, body.tab_switch_count)
+            attempt.tab_switch_count = max(attempt.tab_switch_count or 0, body.tab_switch_count)
 
     sub = await db.get(Submission, attempt.submission_id)
     grade_attempt_against_questions(
@@ -1016,7 +1072,8 @@ async def submit_quiz_attempt(
     )
     await db.commit()
 
-    reveal = can_reveal_correct_answers(assignment, attempt, now)
+    used = await _count_student_graded_attempts(db, assignment.id, current_user.id)
+    reveal = can_reveal_correct_answers(assignment, attempt, now, attempts_used=used)
     resp = _serialize_attempt_response(
         attempt, assignment, qmap, reveal_answers=reveal, now=now
     )
@@ -1043,6 +1100,10 @@ async def get_quiz_attempt(
     is_owner = attempt.student_id == current_user.id
     if not is_owner:
         await ensure_group_access(db, current_user, assignment.group_id, require_teach_access=True)
+    elif current_user.role == UserRole.STUDENT:
+        await ensure_student_lesson_and_payment_access(
+            db, current_user.id, assignment.group_id, assignment.lesson_id
+        )
 
     now = datetime.now(timezone.utc)
     if await _auto_finalize_if_expired(db, attempt, assignment, now):
@@ -1050,11 +1111,11 @@ async def get_quiz_attempt(
 
     qids = [str(e.get("question_id")) for e in (attempt.question_order_json or [])]
     qmap = await _load_questions_map(db, qids)
-    reveal = (
-        True
-        if current_user.role in (UserRole.TEACHER, UserRole.SUPER_ADMIN) and not is_owner
-        else can_reveal_correct_answers(assignment, attempt, now)
-    )
+    if current_user.role in (UserRole.TEACHER, UserRole.SUPER_ADMIN) and not is_owner:
+        reveal = True
+    else:
+        used = await _count_student_graded_attempts(db, assignment.id, attempt.student_id)
+        reveal = can_reveal_correct_answers(assignment, attempt, now, attempts_used=used)
     return _serialize_attempt_response(
         attempt, assignment, qmap, reveal_answers=reveal, now=now
     )
@@ -1124,8 +1185,12 @@ async def _build_quiz_results_payload(
             reverse=True,
         )
         graded = [a for a in s_attempts if a.status == "graded"]
+        graded_asc = sorted(graded, key=lambda x: x.attempt_number)
         latest = graded[0] if graded else (s_attempts[0] if s_attempts else None)
         best = max(graded, key=lambda x: x.scaled_score) if graded else None
+        effective_score = select_score_by_policy(
+            [a.scaled_score for a in graded_asc], settings.score_policy
+        )
 
         duration_sec = None
         if latest and latest.started_at and latest.submitted_at:
@@ -1143,6 +1208,7 @@ async def _build_quiz_results_payload(
             "attempts_count": len(s_attempts),
             "status": latest.status if latest else "not_started",
             "latest_attempt_id": latest.id if latest else None,
+            "effective_score": effective_score,
             "latest_score": float(latest.scaled_score) if latest and latest.status == "graded" else None,
             "best_score": float(best.scaled_score) if best else None,
             "raw_score": float(latest.raw_score) if latest and latest.status == "graded" else None,
@@ -1422,9 +1488,9 @@ async def export_quiz_results_xlsx(
     wb = Workbook()
     ws_s = wb.active
     ws_s.title = "Student Results" if lang == "en" else ("Результаты" if lang == "ru" else "Talabalar natijalari")
-    ws_s.append(QUIZ_RESULTS_STUDENT_HEADERS.get(lang, QUIZ_RESULTS_STUDENT_HEADERS["uz"]))
+    append_safe_xlsx_row(ws_s, QUIZ_RESULTS_STUDENT_HEADERS.get(lang, QUIZ_RESULTS_STUDENT_HEADERS["uz"]))
     for r in data["student_results"]:
-        ws_s.append([
+        append_safe_xlsx_row(ws_s, [
             r["full_name"],
             r["email"],
             r["status"],
@@ -1442,9 +1508,9 @@ async def export_quiz_results_xlsx(
     ws_q = wb.create_sheet(
         "Question Stats" if lang == "en" else ("Статистика вопросов" if lang == "ru" else "Savollar statistikasi")
     )
-    ws_q.append(QUIZ_RESULTS_QUESTION_HEADERS.get(lang, QUIZ_RESULTS_QUESTION_HEADERS["uz"]))
+    append_safe_xlsx_row(ws_q, QUIZ_RESULTS_QUESTION_HEADERS.get(lang, QUIZ_RESULTS_QUESTION_HEADERS["uz"]))
     for idx, q in enumerate(data["question_stats"], start=1):
-        ws_q.append([
+        append_safe_xlsx_row(ws_q, [
             idx,
             q["text"],
             q["question_type"],

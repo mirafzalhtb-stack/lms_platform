@@ -4,12 +4,14 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.course import CourseModule, GroupLessonProgress
 from app.models.group import StudyGroup
 from app.models.lesson import Lesson
+from app.services.payment_service import evaluate_student_group_access
 
 LevelStatus = Literal["previous_level", "current_level", "future_level", "custom"]
 
@@ -132,6 +134,44 @@ async def is_lesson_unlocked_for_group(
 
     level_status = classify_module_level(lesson_module, group_module)
     return compute_lesson_unlock_state(level_status=level_status, progress=progress)
+
+
+async def ensure_student_lesson_and_payment_access(
+    db: AsyncSession,
+    student_id: uuid.UUID,
+    group_id: uuid.UUID,
+    lesson_id: uuid.UUID | None = None,
+) -> None:
+    """
+    Per-student access check combining payment lock (evaluate_student_group_access)
+    and lesson progression lock (is_lesson_unlocked_for_group).
+    Raises 403 with PAYMENT_BLOCKED or LESSON_LOCKED when access is denied.
+    """
+    access = await evaluate_student_group_access(db, student_id, group_id)
+    if access.is_blocked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "PAYMENT_BLOCKED",
+                "message": access.reason
+                or "To'lov amalga oshirilmaganligi sababli darslar va testlar bloklangan.",
+            },
+        )
+
+    if lesson_id is not None:
+        group = await db.get(StudyGroup, group_id)
+        lesson = await db.get(Lesson, lesson_id)
+        if group and lesson:
+            unlock = await is_lesson_unlocked_for_group(db, group, lesson)
+            if not unlock.is_unlocked:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "code": "LESSON_LOCKED",
+                        "message": unlock.lock_reason
+                        or "Ushbu topshiriq biriktirilgan dars hali ochilmagan.",
+                    },
+                )
 
 
 async def get_group_unlocked_lesson_ids(

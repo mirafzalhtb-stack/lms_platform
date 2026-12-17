@@ -108,7 +108,8 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
   const [passScorePct, setPassScorePct] = useState(60);
   const [showCorrectAnswers, setShowCorrectAnswers] = useState<
     "never" | "after_submit" | "after_due_date"
-  >("after_submit");
+  >("after_due_date");
+  const [scorePolicy, setScorePolicy] = useState<"best" | "last" | "first">("best");
 
   useEffect(() => {
     if (assignmentType !== "quiz") return;
@@ -184,7 +185,10 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
           setQuizMaxAttempts(Number(q.max_attempts ?? 1));
           setPassScorePct(Number(q.pass_score_pct ?? 60));
           setShowCorrectAnswers(
-            (q.show_correct_answers as "never" | "after_submit" | "after_due_date") ?? "after_submit"
+            (q.show_correct_answers as "never" | "after_submit" | "after_due_date") ?? "after_due_date"
+          );
+          setScorePolicy(
+            (q.score_policy as "best" | "last" | "first") ?? "best"
           );
         }
       })
@@ -277,6 +281,7 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
           max_attempts: Math.max(1, quizMaxAttempts),
           pass_score_pct: Math.min(100, Math.max(0, passScorePct)),
           show_correct_answers: showCorrectAnswers,
+          score_policy: scorePolicy,
         },
       };
     }
@@ -766,9 +771,23 @@ export const AssignmentBuilderModal: React.FC<AssignmentBuilderModalProps> = ({
                       }
                       className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                     >
-                      <option value="after_submit">{t("builder.quiz.showAfterSubmit")}</option>
                       <option value="after_due_date">{t("builder.quiz.showAfterDueDate")}</option>
+                      <option value="after_submit">{t("builder.quiz.showAfterSubmit")}</option>
                       <option value="never">{t("builder.quiz.showNever")}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">
+                      {t("builder.quiz.scorePolicy")}
+                    </label>
+                    <select
+                      value={scorePolicy}
+                      onChange={(e) => setScorePolicy(e.target.value as "best" | "last" | "first")}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="best">{t("builder.quiz.scorePolicyBest")}</option>
+                      <option value="last">{t("builder.quiz.scorePolicyLast")}</option>
+                      <option value="first">{t("builder.quiz.scorePolicyFirst")}</option>
                     </select>
                   </div>
                 </div>

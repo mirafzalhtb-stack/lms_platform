@@ -498,11 +498,14 @@ export const authApi = {
     }>("/auth/mfa/setup");
     return data;
   },
-  mfaEnable: async (code: string) => {
+  mfaEnable: async (code: string, current_refresh_token?: string | null) => {
     const { data } = await apiClient.post<{
       mfa_enabled: boolean;
       backup_codes: string[];
-    }>("/auth/mfa/enable", { code });
+    }>("/auth/mfa/enable", {
+      code,
+      ...(current_refresh_token ? { current_refresh_token } : {}),
+    });
     return data;
   },
   mfaDisable: async (payload: { password: string; code: string }) => {
@@ -1663,6 +1666,7 @@ export interface QuizSettingsDTO {
   max_attempts: number;
   pass_score_pct: number;
   show_correct_answers: "never" | "after_submit" | "after_due_date";
+  score_policy?: "last" | "best" | "first";
 }
 
 export interface QuizAttemptQuestionDTO {

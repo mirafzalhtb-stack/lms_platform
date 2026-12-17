@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
+from app.core.export_utils import append_safe_xlsx_row, escape_spreadsheet_cell
 from app.core.i18n import (
     DEBTORS_EXPORT_HEADERS,
     FINANCE_SUMMARY_GROUP_HEADERS,
@@ -44,11 +45,7 @@ router = APIRouter(
 )
 
 
-def _safe_csv_cell(value: object) -> str:
-    text = "" if value is None else str(value)
-    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + text
-    return text
+_safe_csv_cell = escape_spreadsheet_cell
 
 
 async def _load_finance_datasets(
@@ -518,9 +515,9 @@ async def export_debtors(
     wb = Workbook()
     ws = wb.active
     ws.title = "Qarzdorlar"
-    ws.append(headers)
+    append_safe_xlsx_row(ws, headers)
     for r in rows:
-        ws.append([
+        append_safe_xlsx_row(ws, [
             r["student_name"],
             r["phone"] or "",
             r["group_name"],
@@ -595,19 +592,19 @@ async def export_finance_summary(
     wb = Workbook()
     ws_m = wb.active
     ws_m.title = "Months" if lang == "en" else ("По месяцам" if lang == "ru" else "Oylar bo'yicha")
-    ws_m.append(m_headers)
+    append_safe_xlsx_row(ws_m, m_headers)
     for m in summary["by_month"]:
-        ws_m.append([m["month"], m["expected"], m["collected"], m["debt"], m["credit"], m["collection_rate_pct"]])
+        append_safe_xlsx_row(ws_m, [m["month"], m["expected"], m["collected"], m["debt"], m["credit"], m["collection_rate_pct"]])
 
     ws_g = wb.create_sheet("Groups" if lang == "en" else ("По группам" if lang == "ru" else "Guruhlar bo'yicha"))
-    ws_g.append(g_headers)
+    append_safe_xlsx_row(ws_g, g_headers)
     for g in summary["by_group"]:
-        ws_g.append([g["group_name"], g["group_code"], g["students"], g["expected"], g["collected"], g["debt"], g["collection_rate_pct"]])
+        append_safe_xlsx_row(ws_g, [g["group_name"], g["group_code"], g["students"], g["expected"], g["collected"], g["debt"], g["collection_rate_pct"]])
 
     ws_t = wb.create_sheet("Teachers" if lang == "en" else ("По преподавателям" if lang == "ru" else "O'qituvchilar bo'yicha"))
-    ws_t.append(t_headers)
+    append_safe_xlsx_row(ws_t, t_headers)
     for t in summary["by_teacher"]:
-        ws_t.append([t["teacher_name"], t["group_count"], t["students"], t["expected"], t["collected"], t["debt"], t["collection_rate_pct"]])
+        append_safe_xlsx_row(ws_t, [t["teacher_name"], t["group_count"], t["students"], t["expected"], t["collected"], t["debt"], t["collection_rate_pct"]])
 
     out = io.BytesIO()
     wb.save(out)

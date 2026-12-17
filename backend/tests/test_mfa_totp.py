@@ -83,6 +83,11 @@ class _MfaFakeSession:
                 )
             return 0
 
+        if "FROM mfa_challenges" in sql:
+            for v in params.values():
+                if isinstance(v, uuid.UUID) and v in self.challenges:
+                    return self.challenges[v]
+
         if "FROM users" in sql:
             for v in params.values():
                 if isinstance(v, uuid.UUID) and v in self.users:

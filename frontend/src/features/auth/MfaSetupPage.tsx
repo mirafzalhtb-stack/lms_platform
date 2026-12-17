@@ -76,7 +76,10 @@ export const MfaSetupPage: React.FC<MfaSetupPageProps> = ({ standalone = false }
     setError(null);
     setBusy(true);
     try {
-      const res = await authApi.mfaEnable(verifyCode.trim());
+      const res = await authApi.mfaEnable(
+        verifyCode.trim(),
+        localStorage.getItem("lms_refresh_token")
+      );
       setBackupCodes(res.backup_codes);
       setSavedConfirmed(false);
       await refreshProfile();

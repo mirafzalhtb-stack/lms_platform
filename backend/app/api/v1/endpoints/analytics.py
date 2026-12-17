@@ -13,10 +13,17 @@ from app.core.database import get_db
 from app.core.permissions import ensure_group_access, get_current_user, require_roles
 from app.models.assignment import Assignment
 from app.models.attendance import AttendanceRecord
-from app.models.enums import AttendanceStatus, EnrollmentStatus, SubmissionStatus, UserRole
+from app.models.enums import (
+    AssignmentType,
+    AttendanceStatus,
+    EnrollmentStatus,
+    SubmissionStatus,
+    UserRole,
+)
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.submission import Submission
 from app.models.user import User
+from app.services.quiz_service import select_score_by_policy
 
 router = APIRouter(tags=["Analytics, Gradebook & Leaderboard"])
 
@@ -66,10 +73,13 @@ async def _compute_group_metrics(db: AsyncSession, group_id: uuid.UUID) -> dict[
         )
     ).all()
 
+    assignments_by_id = {a.id: a for a in assignments}
+
     # Count a submission's score ONLY when status == GRADED.
     # Provisional "auto_client_reported" scores (status == SUBMITTED) must NOT affect
     # total_points, rank, averages, or at-risk flags; expose them to teachers as pending confirmation.
-    latest_graded_score: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+    # For QUIZ assignments, apply quiz.score_policy ('best' | 'last' | 'first', default 'best').
+    graded_scores_by_key: dict[tuple[uuid.UUID, uuid.UUID], list[float]] = {}
     pending_confirmations_map: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}
     submitted_set: dict[uuid.UUID, set[uuid.UUID]] = {}
     for s in submissions:
@@ -81,7 +91,7 @@ async def _compute_group_metrics(db: AsyncSession, group_id: uuid.UUID) -> dict[
             submitted_set.setdefault(s.student_id, set()).add(s.assignment_id)
 
         if s.status == SubmissionStatus.GRADED and s.score is not None:
-            latest_graded_score[key] = float(s.score)
+            graded_scores_by_key.setdefault(key, []).append(float(s.score))
             pending_confirmations_map.pop(key, None)
         elif s.status == SubmissionStatus.SUBMITTED and s.score is not None:
             pending_confirmations_map[key] = {
@@ -89,6 +99,17 @@ async def _compute_group_metrics(db: AsyncSession, group_id: uuid.UUID) -> dict[
                 "status": "pending_confirmation",
                 "label": "pending confirmation",
             }
+
+    latest_graded_score: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+    for key, scores_list in graded_scores_by_key.items():
+        asgn = assignments_by_id.get(key[1])
+        if asgn and asgn.assignment_type == AssignmentType.QUIZ:
+            policy = ((asgn.settings_json or {}).get("quiz") or {}).get("score_policy", "best")
+            chosen = select_score_by_policy(scores_list, str(policy))
+            if chosen is not None:
+                latest_graded_score[key] = chosen
+        else:
+            latest_graded_score[key] = scores_list[-1]
 
     att_by_student: dict[uuid.UUID, list[AttendanceRecord]] = {}
     for rec in attendance_rows:

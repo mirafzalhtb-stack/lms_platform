@@ -14,6 +14,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -58,6 +59,13 @@ class QuizAttempt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         Index("ix_quiz_attempts_assignment_student", "assignment_id", "student_id"),
         Index("ix_quiz_attempts_status", "status"),
+        Index(
+            "uq_quiz_attempts_one_open",
+            "assignment_id",
+            "student_id",
+            unique=True,
+            postgresql_where=text("status = 'in_progress'"),
+        ),
     )
 
     assignment_id: Mapped[uuid.UUID] = mapped_column(
