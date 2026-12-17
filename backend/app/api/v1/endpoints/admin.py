@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, EmailStr, Field
@@ -54,10 +55,22 @@ class CreateGroupRequest(BaseModel):
     code: str = Field(min_length=2, max_length=32)
     subject: str | None = None
     description: str | None = None
+    monthly_fee: Decimal | None = Field(default=None, ge=Decimal("0"))
     course_module_id: uuid.UUID | None = None
     python_compiler_override: bool | None = None
     ielts_module_override: bool | None = None
     server_video_upload_override: bool | None = None
+
+
+class UpdateGroupFeeRequest(BaseModel):
+    monthly_fee: Decimal | None = Field(default=None, ge=Decimal("0"))
+
+
+class UpdateEnrollmentBillingRequest(BaseModel):
+    custom_monthly_fee: Decimal | None = Field(default=None, ge=Decimal("0"))
+    discount_percent: int | None = Field(default=None, ge=0, le=100)
+    billing_start_month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    billing_end_month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
 
 
 class GroupModuleLinkRequest(BaseModel):
@@ -370,6 +383,8 @@ async def list_all_groups(db: AsyncSession = Depends(get_db)):
             "name": g.name,
             "code": g.code,
             "subject": g.subject,
+            "monthly_fee": g.monthly_fee,
+            "is_archived": g.is_archived,
             "course_module_id": g.course_module_id,
             "course_title": g.course_module.course.title if g.course_module and g.course_module.course else None,
             "module_title": g.course_module.title if g.course_module else None,
@@ -510,6 +525,80 @@ async def update_group_feature_overrides(
     return {"group_id": group_id, **body.model_dump()}
 
 
+@router.patch("/groups/{group_id}/fee")
+async def update_group_monthly_fee(
+    group_id: uuid.UUID,
+    body: UpdateGroupFeeRequest,
+    request: Request,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    group = await db.get(StudyGroup, group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Study group not found")
+    old_fee = group.monthly_fee
+    group.monthly_fee = body.monthly_fee
+    await audit(
+        db,
+        actor,
+        "group.fee_update",
+        ("study_group", group.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} '{group.name}' guruhi oylik narxini {old_fee} dan {body.monthly_fee} so'm ga o'zgartirdi",
+        changes={"monthly_fee": {"old": old_fee, "new": body.monthly_fee}},
+        request=request,
+    )
+    await db.commit()
+    return {"group_id": group.id, "monthly_fee": group.monthly_fee}
+
+
+@router.patch("/enrollments/{enrollment_id}/billing")
+async def update_enrollment_billing(
+    enrollment_id: uuid.UUID,
+    body: UpdateEnrollmentBillingRequest,
+    request: Request,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    enrollment = await db.get(GroupEnrollment, enrollment_id)
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Enrollment not found")
+
+    changes: dict[str, dict[str, object]] = {}
+    if "custom_monthly_fee" in body.model_fields_set and body.custom_monthly_fee != enrollment.custom_monthly_fee:
+        changes["custom_monthly_fee"] = {"old": enrollment.custom_monthly_fee, "new": body.custom_monthly_fee}
+        enrollment.custom_monthly_fee = body.custom_monthly_fee
+    if body.discount_percent is not None and body.discount_percent != enrollment.discount_percent:
+        changes["discount_percent"] = {"old": enrollment.discount_percent, "new": body.discount_percent}
+        enrollment.discount_percent = body.discount_percent
+    if "billing_start_month" in body.model_fields_set and body.billing_start_month != enrollment.billing_start_month:
+        changes["billing_start_month"] = {"old": enrollment.billing_start_month, "new": body.billing_start_month}
+        enrollment.billing_start_month = body.billing_start_month
+    if "billing_end_month" in body.model_fields_set and body.billing_end_month != enrollment.billing_end_month:
+        changes["billing_end_month"] = {"old": enrollment.billing_end_month, "new": body.billing_end_month}
+        enrollment.billing_end_month = body.billing_end_month
+
+    if changes:
+        student = await db.get(User, enrollment.student_id)
+        group = await db.get(StudyGroup, enrollment.group_id)
+        await audit(
+            db,
+            actor,
+            "enrollment.billing_update",
+            ("group_enrollment", enrollment.id),
+            f"{role_label_uz(actor.role)} {actor.full_name} '{group.name if group else enrollment.group_id}' guruhida {student.full_name if student else enrollment.student_id} ning to'lov shartlarini yangiladi",
+            changes=changes,
+            request=request,
+        )
+    await db.commit()
+    return {
+        "enrollment_id": enrollment.id,
+        "custom_monthly_fee": enrollment.custom_monthly_fee,
+        "discount_percent": enrollment.discount_percent,
+        "billing_start_month": enrollment.billing_start_month,
+        "billing_end_month": enrollment.billing_end_month,
+    }
+
+
 @router.get("/groups/{group_id}/members")
 async def list_group_members(
     group_id: uuid.UUID,
@@ -535,9 +624,15 @@ async def list_group_members(
         "students": [
             {
                 "id": en.student.id,
+                "enrollment_id": en.id,
                 "full_name": en.student.full_name,
                 "email": en.student.email,
+                "phone": en.student.phone,
                 "status": en.status,
+                "custom_monthly_fee": en.custom_monthly_fee,
+                "discount_percent": en.discount_percent,
+                "billing_start_month": en.billing_start_month,
+                "billing_end_month": en.billing_end_month,
             }
             for en in group.enrollments
         ],
@@ -619,11 +714,13 @@ async def enroll_student(
         raise HTTPException(status_code=404, detail="Student not found")
     group = await db.get(StudyGroup, group_id)
 
+    now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
     db.add(
         GroupEnrollment(
             group_id=group_id,
             student_id=student_id,
             status=EnrollmentStatus.ACTIVE,
+            billing_start_month=now_ym,
             enrolled_by_id=actor.id,
         )
     )

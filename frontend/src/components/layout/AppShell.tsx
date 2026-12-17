@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Trophy,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import { centerApi } from "../../api/endpoints";
@@ -75,6 +76,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 label: user.role === "super_admin" ? "Super Admin Panel" : "Admin Panel",
                 icon: ShieldCheck,
               },
+              { to: "/finance", label: "Moliya", icon: Wallet },
               { to: "/requests", label: "Arizalar", icon: ClipboardList },
               { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
               { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
@@ -154,8 +156,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             ? "Talabalar ko'rsatkichi"
             : location.pathname.startsWith("/templates")
               ? "Topshiriqlar bazasi"
-              : location.pathname.startsWith("/audit-logs")
-                ? "Audit jurnali"
+              : location.pathname.startsWith("/finance")
+                ? "Moliya"
+                : location.pathname.startsWith("/audit-logs")
+                  ? "Audit jurnali"
                 : location.pathname.startsWith("/security")
                   ? "Xavfsizlik (MFA)"
                   : location.pathname.startsWith("/student/leaderboard")

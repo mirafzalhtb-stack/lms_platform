@@ -443,6 +443,29 @@ async def import_full_crm_workbook(
         holat = str(row.get("Holat") or "faol").strip().lower()
         is_archived = holat != "faol"
 
+        # Optional monthly fee column (Narx / Oylik narx / Oylik to'lov / Fee / Price / Summa)
+        parsed_monthly_fee: Decimal | None = None
+        for col_name, col_val in row.items():
+            low_col = col_name.strip().lower()
+            if low_col in {
+                "narx",
+                "narxi",
+                "oylik narx",
+                "oylik to'lov",
+                "oylik tolov",
+                "to'lov",
+                "tolov",
+                "fee",
+                "price",
+                "monthly_fee",
+                "monthly fee",
+                "summa",
+            }:
+                candidate = _parse_decimal(col_val)
+                if candidate is not None and candidate >= Decimal("0"):
+                    parsed_monthly_fee = candidate.quantize(Decimal("0.01"))
+                    break
+
         # Resolve CourseModule for (fan_id, level_id)
         resolved_module_id: uuid.UUID | None = None
         if level_id and level_id in level_defs:
@@ -478,6 +501,7 @@ async def import_full_crm_workbook(
                 name=gname,
                 code=code,
                 subject=fan_name,
+                monthly_fee=parsed_monthly_fee,
                 is_archived=is_archived,
                 course_module_id=resolved_module_id,
                 created_by_id=admin_id,
@@ -488,6 +512,8 @@ async def import_full_crm_workbook(
             grp.name = gname
             grp.subject = fan_name
             grp.is_archived = is_archived
+            if parsed_monthly_fee is not None:
+                grp.monthly_fee = parsed_monthly_fee
             if resolved_module_id:
                 grp.course_module_id = resolved_module_id
         counts["groups"] += 1

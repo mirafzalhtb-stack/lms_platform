@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -26,6 +27,7 @@ class StudyGroup(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
     subject: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    monthly_fee: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     course_module_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -124,6 +126,10 @@ class GroupEnrollment(UUIDPrimaryKeyMixin, Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    custom_monthly_fee: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    discount_percent: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    billing_start_month: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
+    billing_end_month: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
     enrolled_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

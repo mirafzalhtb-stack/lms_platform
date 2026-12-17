@@ -21,6 +21,7 @@ from app.api.v1.endpoints import (
     audit,
     auth,
     courses,
+    finance,
     lessons,
     materials,
     payments,
@@ -173,6 +174,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         announcements.router,
         templates.router,
         audit.router,
+        finance.router,
     ):
         application.include_router(router, prefix=active_settings.API_V1_PREFIX)
 

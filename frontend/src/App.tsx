@@ -11,6 +11,7 @@ import { ChangePasswordPage } from "./features/auth/ChangePasswordPage";
 import { MfaSetupPage } from "./features/auth/MfaSetupPage";
 import { AdminDashboardPage } from "./features/admin/AdminDashboardPage";
 import { AuditLogsPage } from "./features/admin/AuditLogsPage";
+import { FinancePage } from "./features/admin/FinancePage";
 import { TeacherDashboardPage } from "./features/teacher/TeacherDashboardPage";
 import { GroupLessonBuilderPage } from "./features/teacher/GroupLessonBuilderPage";
 import { SubmissionsReviewPage } from "./features/teacher/SubmissionsReviewPage";
@@ -213,6 +214,16 @@ export const App: React.FC = () => {
                 <RoleGuard allowed={["super_admin", "admin", "teacher", "student"]}>
                   <AppShell>
                     <MfaSetupPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/finance"
+              element={
+                <RoleGuard allowed={["super_admin", "admin"]}>
+                  <AppShell>
+                    <FinancePage />
                   </AppShell>
                 </RoleGuard>
               }

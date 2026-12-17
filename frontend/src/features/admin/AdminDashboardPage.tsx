@@ -24,6 +24,7 @@ import { useAuth } from "../../app/AuthContext";
 import { useToast } from "../../components/ui/ToastContext";
 import type { EffectiveFeatures, UserRole } from "../../types/lms";
 import { CoursesManagerPanel } from "./CoursesManagerPanel";
+import { formatUzs } from "./FinancePage";
 import { PaymentsPanel } from "./PaymentsPanel";
 
 function nextTriState(val: boolean | null): boolean | null {
@@ -62,7 +63,16 @@ export const AdminDashboardPage: React.FC = () => {
   const [groupName, setGroupName] = useState("");
   const [groupCode, setGroupCode] = useState("");
   const [groupSubject, setGroupSubject] = useState("");
+  const [groupMonthlyFee, setGroupMonthlyFee] = useState("");
   const [groupCourseModuleId, setGroupCourseModuleId] = useState("");
+
+  const [editingGroupFeeId, setEditingGroupFeeId] = useState<string | null>(null);
+  const [editingGroupFeeVal, setEditingGroupFeeVal] = useState("");
+  const [editingEnrollmentId, setEditingEnrollmentId] = useState<string | null>(null);
+  const [enCustomFee, setEnCustomFee] = useState("");
+  const [enDiscount, setEnDiscount] = useState("0");
+  const [enStartMonth, setEnStartMonth] = useState("");
+  const [enEndMonth, setEnEndMonth] = useState("");
 
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
@@ -204,20 +214,73 @@ export const AdminDashboardPage: React.FC = () => {
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const parsedFee = groupMonthlyFee.trim() ? Number(groupMonthlyFee) : null;
       await adminApi.createGroup({
         name: groupName,
         code: groupCode,
         subject: groupSubject || undefined,
+        monthly_fee: parsedFee !== null && !Number.isNaN(parsedFee) ? parsedFee : null,
         course_module_id: groupCourseModuleId || null,
       });
       setGroupName("");
       setGroupCode("");
       setGroupSubject("");
+      setGroupMonthlyFee("");
       setGroupCourseModuleId("");
       notify("Study group created.", "success");
       await loadAll();
     } catch (err) {
       notify(getApiErrorMessage(err, "Failed to create group."), "error");
+    }
+  };
+
+  const handleSaveGroupFee = async (groupId: string) => {
+    try {
+      const parsed = editingGroupFeeVal.trim() === "" ? null : Number(editingGroupFeeVal);
+      if (parsed !== null && (Number.isNaN(parsed) || parsed < 0)) {
+        notify("Oylik narx manfiy bo'lishi mumkin emas.", "error");
+        return;
+      }
+      await adminApi.updateGroupFee(groupId, parsed);
+      setEditingGroupFeeId(null);
+      notify("Guruh oylik narxi saqlandi.", "success");
+      await loadAll();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Oylik narxni saqlashda xatolik."), "error");
+    }
+  };
+
+  const startEditEnrollment = (s: GroupMembersResponse["students"][number]) => {
+    setEditingEnrollmentId(s.enrollment_id);
+    setEnCustomFee(s.custom_monthly_fee !== null ? String(s.custom_monthly_fee) : "");
+    setEnDiscount(String(s.discount_percent ?? 0));
+    setEnStartMonth(s.billing_start_month ?? "");
+    setEnEndMonth(s.billing_end_month ?? "");
+  };
+
+  const handleSaveEnrollmentBilling = async (enrollmentId: string) => {
+    try {
+      const customFee = enCustomFee.trim() === "" ? null : Number(enCustomFee);
+      const discount = Number(enDiscount || 0);
+      if (customFee !== null && (Number.isNaN(customFee) || customFee < 0)) {
+        notify("Maxsus narx noto'g'ri.", "error");
+        return;
+      }
+      if (Number.isNaN(discount) || discount < 0 || discount > 100) {
+        notify("Chegirma 0 dan 100 gacha bo'lishi kerak.", "error");
+        return;
+      }
+      await adminApi.updateEnrollmentBilling(enrollmentId, {
+        custom_monthly_fee: customFee,
+        discount_percent: Math.round(discount),
+        billing_start_month: enStartMonth.trim() || null,
+        billing_end_month: enEndMonth.trim() || null,
+      });
+      setEditingEnrollmentId(null);
+      notify("Talaba to'lov shartlari yangilandi.", "success");
+      await loadAll();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "To'lov shartlarini saqlab bo'lmadi."), "error");
     }
   };
 
@@ -602,6 +665,15 @@ export const AdminDashboardPage: React.FC = () => {
                 onChange={(e) => setGroupSubject(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
+              <input
+                type="number"
+                min={0}
+                step={50000}
+                placeholder="Oylik narx (so'm, ixtiyoriy, masalan: 800000)"
+                value={groupMonthlyFee}
+                onChange={(e) => setGroupMonthlyFee(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
               <select
                 value={groupCourseModuleId}
                 onChange={(e) => setGroupCourseModuleId(e.target.value)}
@@ -712,25 +784,69 @@ export const AdminDashboardPage: React.FC = () => {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-medium text-slate-500">Course Level:</span>
-                      <select
-                        value={g.course_module_id ?? ""}
-                        onChange={async (e) => {
-                          const modId = e.target.value || null;
-                          await adminApi.updateGroupModule(g.id, modId);
-                          notify("Guruhning kurs leveli yangilandi.", "success");
-                          await loadAll();
-                        }}
-                        className="px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
-                      >
-                        <option value="">None (custom lessons only)</option>
-                        {allModuleOptions.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-medium text-slate-500">Course Level:</span>
+                        <select
+                          value={g.course_module_id ?? ""}
+                          onChange={async (e) => {
+                            const modId = e.target.value || null;
+                            await adminApi.updateGroupModule(g.id, modId);
+                            notify("Guruhning kurs leveli yangilandi.", "success");
+                            await loadAll();
+                          }}
+                          className="px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
+                        >
+                          <option value="">None (custom lessons only)</option>
+                          {allModuleOptions.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-slate-500">Oylik narx:</span>
+                        {editingGroupFeeId === g.id ? (
+                          <>
+                            <input
+                              type="number"
+                              min={0}
+                              step={50000}
+                              value={editingGroupFeeVal}
+                              onChange={(e) => setEditingGroupFeeVal(e.target.value)}
+                              placeholder="so'm"
+                              className="w-28 px-2 py-1 text-xs border border-slate-300 rounded-md"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveGroupFee(g.id)}
+                              className="px-2 py-1 text-[11px] rounded bg-emerald-600 text-white font-medium cursor-pointer"
+                            >
+                              Saqlash
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGroupFeeId(null)}
+                              className="px-2 py-1 text-[11px] rounded bg-slate-100 text-slate-600 cursor-pointer"
+                            >
+                              Bekor
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingGroupFeeId(g.id);
+                              setEditingGroupFeeVal(g.monthly_fee !== null ? String(g.monthly_fee) : "");
+                            }}
+                            className="px-2 py-0.5 text-xs rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium cursor-pointer"
+                          >
+                            {g.monthly_fee !== null ? formatUzs(g.monthly_fee) : "Belgilash"}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {isSuperAdmin && (
@@ -800,24 +916,116 @@ export const AdminDashboardPage: React.FC = () => {
                   <h3 className="text-xs font-semibold uppercase text-slate-500 mb-2">
                     Enrolled Students ({members.students.length})
                   </h3>
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {members.students.map((s) => (
-                      <div
-                        key={s.id}
-                        className="flex items-center justify-between text-xs p-2 rounded bg-slate-50"
-                      >
-                        <span>{s.full_name}</span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await adminApi.unenrollStudent(inspectedGroupId, s.id);
-                            notify("Student removed from group.", "success");
-                            await loadAll();
-                          }}
-                          className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <div key={s.id} className="text-xs p-2.5 rounded-lg bg-slate-50 border border-slate-100 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-medium text-slate-900">{s.full_name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {s.custom_monthly_fee !== null
+                                ? `Maxsus: ${formatUzs(s.custom_monthly_fee)}`
+                                : "Guruh narxi"}
+                              {s.discount_percent > 0 ? ` • -${s.discount_percent}%` : ""}
+                              {" • "}
+                              {s.billing_start_month || "—"} → {s.billing_end_month || "faol"}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                editingEnrollmentId === s.enrollment_id
+                                  ? setEditingEnrollmentId(null)
+                                  : startEditEnrollment(s)
+                              }
+                              className="px-2 py-1 text-[11px] rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-medium cursor-pointer"
+                            >
+                              Narx / Chegirma
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await adminApi.unenrollStudent(inspectedGroupId, s.id);
+                                notify("Student removed from group.", "success");
+                                await loadAll();
+                              }}
+                              className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {editingEnrollmentId === s.enrollment_id && (
+                          <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] text-slate-500 mb-0.5">
+                                Maxsus narx (bo'sh = guruh)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step={50000}
+                                value={enCustomFee}
+                                onChange={(e) => setEnCustomFee(e.target.value)}
+                                placeholder="so'm"
+                                className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500 mb-0.5">
+                                Chegirma (%)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={enDiscount}
+                                onChange={(e) => setEnDiscount(e.target.value)}
+                                className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500 mb-0.5">
+                                Boshlanish oyi
+                              </label>
+                              <input
+                                type="month"
+                                value={enStartMonth}
+                                onChange={(e) => setEnStartMonth(e.target.value)}
+                                className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500 mb-0.5">
+                                Tugash oyi (ketganda)
+                              </label>
+                              <input
+                                type="month"
+                                value={enEndMonth}
+                                onChange={(e) => setEnEndMonth(e.target.value)}
+                                className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div className="col-span-2 flex justify-end gap-1.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setEditingEnrollmentId(null)}
+                                className="px-2.5 py-1 text-[11px] rounded bg-slate-200 text-slate-700 cursor-pointer"
+                              >
+                                Bekor
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveEnrollmentBilling(s.enrollment_id)}
+                                className="px-2.5 py-1 text-[11px] rounded bg-emerald-600 text-white font-medium cursor-pointer"
+                              >
+                                Saqlash
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

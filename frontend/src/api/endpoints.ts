@@ -35,6 +35,8 @@ export interface AdminGroupItem {
   name: string;
   code: string;
   subject: string | null;
+  monthly_fee: number | null;
+  is_archived?: boolean;
   course_module_id: string | null;
   course_title: string | null;
   module_title: string | null;
@@ -266,7 +268,18 @@ export interface SubmissionReviewItem {
 export interface GroupMembersResponse {
   group_id: string;
   teachers: Array<{ id: string; full_name: string; email: string }>;
-  students: Array<{ id: string; full_name: string; email: string; status: string }>;
+  students: Array<{
+    id: string;
+    enrollment_id: string;
+    full_name: string;
+    email: string;
+    phone?: string | null;
+    status: string;
+    custom_monthly_fee: number | null;
+    discount_percent: number;
+    billing_start_month: string | null;
+    billing_end_month: string | null;
+  }>;
 }
 
 export interface StudentVideoQuestionOverview {
@@ -597,12 +610,38 @@ export const adminApi = {
     code: string;
     subject?: string;
     description?: string;
+    monthly_fee?: number | null;
     course_module_id?: string | null;
     python_compiler_override?: boolean | null;
     ielts_module_override?: boolean | null;
     server_video_upload_override?: boolean | null;
   }) => {
     const { data } = await apiClient.post("/admin/groups", payload);
+    return data;
+  },
+  updateGroupFee: async (groupId: string, monthly_fee: number | null) => {
+    const { data } = await apiClient.patch<{ id: string; monthly_fee: number | null }>(
+      `/admin/groups/${groupId}/fee`,
+      { monthly_fee }
+    );
+    return data;
+  },
+  updateEnrollmentBilling: async (
+    enrollmentId: string,
+    payload: {
+      custom_monthly_fee?: number | null;
+      discount_percent?: number;
+      billing_start_month?: string | null;
+      billing_end_month?: string | null;
+    }
+  ) => {
+    const { data } = await apiClient.patch<{
+      enrollment_id: string;
+      custom_monthly_fee: number | null;
+      discount_percent: number;
+      billing_start_month: string | null;
+      billing_end_month: string | null;
+    }>(`/admin/enrollments/${enrollmentId}/billing`, payload);
     return data;
   },
   updateGroupModule: async (groupId: string, course_module_id: string | null) => {
@@ -1380,6 +1419,200 @@ export const auditApi = {
     const a = document.createElement("a");
     a.href = url;
     a.download = `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};
+
+export interface DebtorItem {
+  enrollment_id: string;
+  student_id: string;
+  student_name: string;
+  phone: string | null;
+  email: string;
+  group_id: string;
+  group_name: string;
+  group_code: string;
+  effective_monthly_fee: number;
+  discount_percent: number;
+  months_unpaid: number;
+  unpaid_months: string[];
+  total_expected: number;
+  total_paid: number;
+  total_debt: number;
+  total_credit: number;
+  last_payment_date: string | null;
+}
+
+export interface DebtorsResponse {
+  currency: string;
+  count: number;
+  total_debt: number;
+  items: DebtorItem[];
+}
+
+export interface FinanceMonthPoint {
+  month: string;
+  expected: number;
+  collected: number;
+  debt: number;
+  credit: number;
+  collection_rate_pct: number;
+}
+
+export interface FinanceGroupRow {
+  group_id: string;
+  group_name: string;
+  group_code: string;
+  monthly_fee: number | null;
+  students: number;
+  expected: number;
+  collected: number;
+  debt: number;
+  credit: number;
+  collection_rate_pct: number;
+}
+
+export interface FinanceTeacherRow {
+  teacher_id: string;
+  teacher_name: string;
+  group_count: number;
+  students: number;
+  expected: number;
+  collected: number;
+  debt: number;
+  collection_rate_pct: number;
+}
+
+export interface FinanceSummaryResponse {
+  currency: string;
+  from_month: string;
+  to_month: string;
+  current_month: FinanceMonthPoint;
+  totals: {
+    expected: number;
+    collected: number;
+    debt: number;
+    credit: number;
+    collection_rate_pct: number;
+    active_students: number;
+    debtors_count: number;
+  };
+  by_month: FinanceMonthPoint[];
+  by_group: FinanceGroupRow[];
+  by_teacher: FinanceTeacherRow[];
+}
+
+export interface StudentFinanceHistoryResponse {
+  currency: string;
+  student: {
+    id: string;
+    full_name: string;
+    phone: string | null;
+    email: string;
+  };
+  totals: {
+    expected: number;
+    paid: number;
+    debt: number;
+    credit: number;
+  };
+  enrollments: Array<{
+    enrollment_id: string;
+    group_id: string;
+    group_name: string;
+    status: string;
+    effective_monthly_fee: number;
+    discount_percent: number;
+    billing_start_month: string | null;
+    billing_end_month: string | null;
+    total_expected: number;
+    total_paid: number;
+    total_debt: number;
+    total_credit: number;
+  }>;
+  history: Array<{
+    month: string;
+    group_id: string;
+    group_name: string;
+    base_fee: number;
+    discount_percent: number;
+    expected: number;
+    paid: number;
+    debt: number;
+    credit: number;
+    payment_status: string | null;
+    is_exempt: boolean;
+    is_frozen: boolean;
+    paid_at: string | null;
+  }>;
+}
+
+export interface DebtorsFilters {
+  group_id?: string;
+  min_debt?: number;
+  months_overdue?: number;
+  search?: string;
+}
+
+export const financeApi = {
+  getDebtors: async (params?: DebtorsFilters) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== "" && !Number.isNaN(v))
+    );
+    const { data } = await apiClient.get<DebtorsResponse>("/finance/debtors", {
+      params: cleanParams,
+    });
+    return data;
+  },
+  getSummary: async (params?: { from?: string; to?: string }) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== "")
+    );
+    const { data } = await apiClient.get<FinanceSummaryResponse>("/finance/summary", {
+      params: cleanParams,
+    });
+    return data;
+  },
+  getStudentHistory: async (studentId: string) => {
+    const { data } = await apiClient.get<StudentFinanceHistoryResponse>(
+      `/finance/student/${studentId}`
+    );
+    return data;
+  },
+  exportDebtors: async (format: "csv" | "xlsx", params?: DebtorsFilters) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries({ format, ...(params ?? {}) }).filter(
+        ([, v]) => v !== undefined && v !== "" && !Number.isNaN(v)
+      )
+    );
+    const { data } = await apiClient.get<Blob>("/finance/debtors/export", {
+      params: cleanParams,
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `qarzdorlar_${new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  exportSummary: async (format: "csv" | "xlsx", params?: { from?: string; to?: string }) => {
+    const cleanParams = Object.fromEntries(
+      Object.entries({ format, ...(params ?? {}) }).filter(([, v]) => v !== undefined && v !== "")
+    );
+    const { data } = await apiClient.get<Blob>("/finance/summary/export", {
+      params: cleanParams,
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `moliya_hisobot_${new Date().toISOString().slice(0, 10)}.${format}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
