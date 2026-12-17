@@ -88,6 +88,8 @@ class _FixFakeSession:
             if not obj.id:
                 obj.id = uuid.uuid4()
             obj.created_at = now
+            if obj.assignment_id in self.assignments:
+                obj.assignment = self.assignments[obj.assignment_id]
             obj.files = getattr(obj, "files", []) or []
             obj.ielts_answers = getattr(obj, "ielts_answers", []) or []
             obj.comments = getattr(obj, "comments", []) or []
@@ -183,6 +185,11 @@ class _FixFakeSession:
         if "FROM assignments" in sql:
             aid = next((u for u in uuids if u in self.assignments), None)
             return self.assignments.get(aid)
+        if "FROM submissions" in sql:
+            sub_id = next((u for u in uuids if u in self.submissions), None)
+            if sub_id:
+                return self.submissions[sub_id]
+            return None
         if "FROM group_teachers" in sql:
             return next(
                 (gt for gt in self.group_teachers if gt.group_id in uuids and gt.teacher_id in uuids),
@@ -211,6 +218,11 @@ class _FixFakeSession:
         params = stmt.compile().params
         uuids = [v for v in params.values() if isinstance(v, uuid.UUID)]
 
+        if "SELECT group_teachers.group_id" in sql:
+            tid = uuids[0] if uuids else None
+            return _FakeScalars([gt.group_id for gt in self.group_teachers if gt.teacher_id == tid])
+        if "FROM study_groups" in sql:
+            return _FakeScalars(list(self.groups.values()))
         if "FROM student_payments" in sql:
             return _FakeScalars([])
         if "FROM group_enrollments" in sql:
@@ -830,3 +842,138 @@ def test_seed_admin_password_validation_in_production():
     validate_seed_admin_password(
         Settings(ENVIRONMENT="production", SEED_ADMIN_PASSWORD="VeryStrongSeedPassword#2026")
     )
+
+
+def test_provisional_python_submission_does_not_affect_leaderboard_until_graded():
+    db = _FixFakeSession()
+    db.payment_settings.auto_block_enabled = False
+    teacher = _make_user(UserRole.TEACHER, "Ustoz Python", "tpy@lms.com")
+    s1 = _make_user(UserRole.STUDENT, "Faker Student", "faker@lms.com")
+    s2 = _make_user(UserRole.STUDENT, "Honest Student", "honest@lms.com")
+    for u in (teacher, s1, s2):
+        db.users[u.id] = u
+
+    g = StudyGroup(id=uuid.uuid4(), name="PY-PRO", code="PY-PRO", is_archived=False)
+    db.groups[g.id] = g
+    db.group_teachers.append(GroupTeacher(group_id=g.id, teacher_id=teacher.id, is_primary=True))
+    for s in (s1, s2):
+        en = GroupEnrollment(
+            group_id=g.id,
+            student_id=s.id,
+            status=EnrollmentStatus.ACTIVE,
+            access_override=AccessOverride.FORCE_UNLOCK,
+        )
+        en.student = s
+        db.enrollments.append(en)
+
+    py_task = Assignment(
+        id=uuid.uuid4(),
+        group_id=g.id,
+        title="Python Auto Task",
+        assignment_type=AssignmentType.PYTHON,
+        max_score=Decimal("100.00"),
+        is_published=True,
+        settings_json={"grading_mode": "auto"},
+    )
+    py_task.python_config = PythonTaskConfig(
+        assignment_id=py_task.id,
+        starter_code="",
+        test_cases=[
+            {"id": "pub1", "name": "Public 1", "is_hidden": False},
+            {"id": "pub2", "name": "Public 2", "is_hidden": False},
+        ],
+    )
+    hw_task = Assignment(
+        id=uuid.uuid4(),
+        group_id=g.id,
+        title="Graded HW",
+        assignment_type=AssignmentType.FILE_UPLOAD,
+        max_score=Decimal("50.00"),
+        is_published=True,
+        settings_json={},
+    )
+    db.assignments[py_task.id] = py_task
+    db.assignments[hw_task.id] = hw_task
+
+    # Honest student s2 has 1 confirmed GRADED submission worth 40 points
+    s2_sub = Submission(
+        id=uuid.uuid4(),
+        assignment_id=hw_task.id,
+        student_id=s2.id,
+        attempt_number=1,
+        status=SubmissionStatus.GRADED,
+        score=Decimal("40.00"),
+    )
+    db.add(s2_sub)
+
+    async def _override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        client = TestClient(app)
+        s1_h = {"Authorization": f"Bearer {create_access_token(s1.id, 'student')}"}
+        t_h = {"Authorization": f"Bearer {create_access_token(teacher.id, 'teacher')}"}
+
+        # 1. Student s1 submits Python assignment with faked passing test results -> provisional 100, SUBMITTED
+        sub_resp = client.post(
+            f"/api/v1/assignments/{py_task.id}/submit/python",
+            headers=s1_h,
+            json={
+                "source_code": "print('fake')",
+                "test_results_json": [
+                    {"id": "pub1", "name": "Public 1", "passed": True},
+                    {"id": "pub2", "name": "Public 2", "passed": True},
+                ],
+            },
+        )
+        assert sub_resp.status_code == 201
+        sub_body = sub_resp.json()
+        assert sub_body["status"] == SubmissionStatus.SUBMITTED.value
+        assert sub_body["grading_source"] == "auto_client_reported"
+        assert Decimal(str(sub_body["score"])) == Decimal("100.00")
+        sub_id = sub_body["submission_id"]
+
+        # 2. Leaderboard MUST NOT count provisional score: s1 stays at 0 points & rank #2 behind s2 (40 pts)
+        lb_before = client.get(f"/api/v1/groups/{g.id}/leaderboard", headers=s1_h)
+        assert lb_before.status_code == 200
+        lb_data = lb_before.json()
+        assert lb_data["my_points"] == 0.0
+        assert lb_data["my_rank"] == 2
+
+        # 3. Performance overview avg_points, top_students, and at-risk flags ignore provisional score
+        perf_before = client.get("/api/v1/analytics/performance", headers=t_h).json()
+        assert perf_before["groups"][0]["avg_points"] == 20.0
+        assert [t["student_id"] for t in perf_before["top_students"]] == [str(s2.id)]
+        assert any(r["student_id"] == str(s1.id) for r in perf_before["at_risk_students"])
+
+        # 4. Teacher gradebook shows score as None and exposes pending_confirmations with "pending confirmation"
+        gb_before = client.get(f"/api/v1/groups/{g.id}/gradebook", headers=t_h).json()
+        s1_gb = next(st for st in gb_before["students"] if st["student_id"] == str(s1.id))
+        assert s1_gb["total_points"] == 0.0
+        assert s1_gb["assignment_scores"][str(py_task.id)] is None
+        assert s1_gb["pending_confirmations"][str(py_task.id)]["label"] == "pending confirmation"
+        assert s1_gb["pending_confirmations"][str(py_task.id)]["provisional_score"] == 100.0
+
+        # 5. Once teacher grades/confirms the submission (score=85), leaderboard & gradebook update
+        grade_resp = client.patch(
+            f"/api/v1/submissions/{sub_id}/grade",
+            headers=t_h,
+            json={"score": 85, "teacher_feedback": "Tasdiqlandi"},
+        )
+        assert grade_resp.status_code == 200
+
+        lb_after = client.get(f"/api/v1/groups/{g.id}/leaderboard", headers=s1_h).json()
+        assert lb_after["my_points"] == 85.0
+        assert lb_after["my_rank"] == 1
+
+        gb_after = client.get(f"/api/v1/groups/{g.id}/gradebook", headers=t_h).json()
+        s1_gb_after = next(st for st in gb_after["students"] if st["student_id"] == str(s1.id))
+        assert s1_gb_after["assignment_scores"][str(py_task.id)] == 85.0
+        assert str(py_task.id) not in s1_gb_after["pending_confirmations"]
+
+        perf_after = client.get("/api/v1/analytics/performance", headers=t_h).json()
+        assert perf_after["groups"][0]["avg_points"] == 62.5
+        assert perf_after["top_students"][0]["student_id"] == str(s1.id)
+    finally:
+        app.dependency_overrides.clear()

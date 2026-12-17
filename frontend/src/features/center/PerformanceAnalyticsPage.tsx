@@ -47,7 +47,12 @@ export const PerformanceAnalyticsPage: React.FC = () => {
       s.rank,
       s.full_name,
       s.email,
-      ...gradebook.assignments.map((a) => s.assignment_scores[a.id] ?? ""),
+      ...gradebook.assignments.map((a) => {
+        const confirmed = s.assignment_scores[a.id];
+        if (confirmed !== null && confirmed !== undefined) return confirmed;
+        const pending = s.pending_confirmations?.[a.id];
+        return pending ? `pending confirmation (${pending.provisional_score})` : "";
+      }),
       s.assignment_points,
       s.activity_points,
       s.total_points,
@@ -234,11 +239,22 @@ export const PerformanceAnalyticsPage: React.FC = () => {
                     </td>
                     {gradebook.assignments.map((a) => {
                       const val = s.assignment_scores[a.id];
+                      const pending = s.pending_confirmations?.[a.id];
                       return (
                         <td key={a.id} className="px-3 py-2.5 text-center">
                           {val !== null && val !== undefined ? (
                             <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">
                               {val}
+                            </span>
+                          ) : pending ? (
+                            <span
+                              className="inline-flex flex-col items-center px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold"
+                              title="pending confirmation (auto_client_reported)"
+                            >
+                              <span>{pending.provisional_score}</span>
+                              <span className="text-[9px] font-medium text-amber-600">
+                                pending confirmation
+                              </span>
                             </span>
                           ) : (
                             <span className="text-slate-300">—</span>

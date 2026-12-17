@@ -13,7 +13,7 @@ from app.core.database import get_db
 from app.core.permissions import ensure_group_access, get_current_user, require_roles
 from app.models.assignment import Assignment
 from app.models.attendance import AttendanceRecord
-from app.models.enums import AttendanceStatus, EnrollmentStatus, UserRole
+from app.models.enums import AttendanceStatus, EnrollmentStatus, SubmissionStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.submission import Submission
 from app.models.user import User
@@ -66,14 +66,29 @@ async def _compute_group_metrics(db: AsyncSession, group_id: uuid.UUID) -> dict[
         )
     ).all()
 
-    # Latest submission score & submission flag per (student, assignment)
-    latest_score: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+    # Count a submission's score ONLY when status == GRADED.
+    # Provisional "auto_client_reported" scores (status == SUBMITTED) must NOT affect
+    # total_points, rank, averages, or at-risk flags; expose them to teachers as pending confirmation.
+    latest_graded_score: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+    pending_confirmations_map: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}
     submitted_set: dict[uuid.UUID, set[uuid.UUID]] = {}
     for s in submissions:
-        if s.attempt_number > 0:
+        key = (s.student_id, s.assignment_id)
+        is_provisional = s.status != SubmissionStatus.GRADED and (
+            s.score is not None or "auto_client_reported" in (s.teacher_feedback or "")
+        )
+        if s.attempt_number > 0 and not is_provisional:
             submitted_set.setdefault(s.student_id, set()).add(s.assignment_id)
-        if s.score is not None:
-            latest_score[(s.student_id, s.assignment_id)] = float(s.score)
+
+        if s.status == SubmissionStatus.GRADED and s.score is not None:
+            latest_graded_score[key] = float(s.score)
+            pending_confirmations_map.pop(key, None)
+        elif s.status == SubmissionStatus.SUBMITTED and s.score is not None:
+            pending_confirmations_map[key] = {
+                "provisional_score": float(s.score),
+                "status": "pending_confirmation",
+                "label": "pending confirmation",
+            }
 
     att_by_student: dict[uuid.UUID, list[AttendanceRecord]] = {}
     for rec in attendance_rows:
@@ -105,12 +120,16 @@ async def _compute_group_metrics(db: AsyncSession, group_id: uuid.UUID) -> dict[
         avg_activity = round(activity_points / len(act_scores), 1) if act_scores else None
 
         per_assignment_scores: dict[str, float | None] = {}
+        per_assignment_pending: dict[str, dict[str, Any]] = {}
         assignment_points = 0.0
         for a in assignments:
-            sc = latest_score.get((sid, a.id))
+            sc = latest_graded_score.get((sid, a.id))
             per_assignment_scores[str(a.id)] = sc
             if sc is not None:
                 assignment_points += sc
+            pending_info = pending_confirmations_map.get((sid, a.id))
+            if pending_info is not None:
+                per_assignment_pending[str(a.id)] = pending_info
 
         assignments_completed = len(submitted_set.get(sid, set()))
         total_points = round(assignment_points + activity_points, 1)
@@ -138,6 +157,7 @@ async def _compute_group_metrics(db: AsyncSession, group_id: uuid.UUID) -> dict[
             "assignments_completed": assignments_completed,
             "assignments_total": len(assignments),
             "assignment_scores": per_assignment_scores,
+            "pending_confirmations": per_assignment_pending,
             "at_risk": len(risk_reasons) > 0,
             "risk_reasons": risk_reasons,
         })

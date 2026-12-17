@@ -1121,6 +1121,10 @@ export interface GroupGradebookResponse {
     assignments_completed: number;
     assignments_total: number;
     assignment_scores: Record<string, number | null>;
+    pending_confirmations?: Record<
+      string,
+      { provisional_score: number; status: "pending_confirmation"; label: string }
+    >;
     at_risk: boolean;
     risk_reasons: string[];
   }>;
