@@ -207,6 +207,14 @@ async def create_material_access_url(
     if material.material_type == MaterialType.HTML_PRESENTATION:
         raise HTTPException(status_code=400, detail="Use /presentations/{id}/launch for HTML presentations")
 
+    if current_user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "PASSWORD_CHANGE_REQUIRED",
+                "message": "Davom etish uchun avval boshlang'ich parolingizni o'zgartiring.",
+            },
+        )
     await ensure_lesson_access(db, current_user, material.lesson, override_group_id=material.override_group_id)
     token = create_media_token(current_user.id, material.id)
     return {
@@ -252,6 +260,14 @@ async def get_material_file_content(
             raise HTTPException(status_code=401, detail="Invalid bearer token")
         if not user or not user.is_active:
             raise HTTPException(status_code=401, detail="Account inactive")
+        if user.must_change_password:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "PASSWORD_CHANGE_REQUIRED",
+                    "message": "Davom etish uchun avval boshlang'ich parolingizni o'zgartiring.",
+                },
+            )
         await ensure_lesson_access(db, user, material.lesson, override_group_id=material.override_group_id)
     else:
         raise HTTPException(status_code=401, detail="Missing authentication token")

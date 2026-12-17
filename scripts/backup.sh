@@ -42,6 +42,11 @@ POSTGRES_DB="${POSTGRES_DB:-lms_db}"
 DB_BACKUP_FILE="${BACKUP_DIR}/lms_db_${TIMESTAMP}.sql.gz"
 UPLOADS_BACKUP_FILE="${BACKUP_DIR}/lms_uploads_${TIMESTAMP}.tar.gz"
 
+echo "==> [${TIMESTAMP}] Pruning login_attempts older than 7 days..."
+docker compose -f "$COMPOSE_FILE" exec -T postgres \
+  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+  -c "DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL '7 days';"
+
 echo "==> [${TIMESTAMP}] Backing up PostgreSQL database (${POSTGRES_DB})..."
 docker compose -f "$COMPOSE_FILE" exec -T postgres \
   pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists \

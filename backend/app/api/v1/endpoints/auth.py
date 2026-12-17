@@ -3,13 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import AsyncSessionLocal, get_db
 from app.core.permissions import get_current_user
 from app.core.security import (
+    DUMMY_PASSWORD_HASH,
     create_access_token,
     generate_refresh_token,
     hash_opaque_token,
@@ -27,6 +28,25 @@ settings = get_settings()
 RATE_LIMIT_WINDOW_MINUTES = 15
 MAX_FAILED_PER_LOGIN = 5
 MAX_FAILED_PER_IP = 20
+LOGIN_ATTEMPT_RETENTION_DAYS = 7
+
+
+async def cleanup_old_login_attempts(
+    db: AsyncSession | None = None,
+    *,
+    retention_days: int = LOGIN_ATTEMPT_RETENTION_DAYS,
+) -> int:
+    """Deletes login_attempts records older than `retention_days` (default 7 days)."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    stmt = delete(LoginAttempt).where(LoginAttempt.attempted_at < cutoff)
+    if db is not None:
+        result = await db.execute(stmt)
+        await db.commit()
+        return int(result.rowcount or 0)
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(stmt)
+        await session.commit()
+        return int(result.rowcount or 0)
 
 
 class LoginRequest(BaseModel):
@@ -99,7 +119,12 @@ async def login(
         )
 
     user = await db.scalar(select(User).where(User.email == login_id))
-    if not user or not user.is_active or not verify_password(body.password, user.password_hash):
+    # Constant-time password check even when user does not exist or is inactive
+    password_valid = verify_password(
+        body.password,
+        user.password_hash if user is not None else DUMMY_PASSWORD_HASH,
+    )
+    if not user or not user.is_active or not password_valid:
         db.add(
             LoginAttempt(
                 login_identifier=login_id,

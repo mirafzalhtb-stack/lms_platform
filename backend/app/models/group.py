@@ -120,6 +120,10 @@ class GroupEnrollment(UUIDPrimaryKeyMixin, Base):
         server_default="auto",
         nullable=False,
     )
+    access_override_until: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     enrolled_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

@@ -98,6 +98,13 @@ class _CenterFakeSession:
         params = stmt.compile().params
         uuids = [v for v in params.values() if isinstance(v, uuid.UUID)]
 
+        if "count(student_requests.id)" in sql.lower():
+            sid = next((u for u in uuids if u in self.users), None)
+            return sum(
+                1
+                for r in self.requests.values()
+                if r.student_id == sid and r.status == "pending"
+            )
         if "FROM group_teachers" in sql:
             return next(
                 (gt for gt in self.group_teachers if gt.group_id in uuids and gt.teacher_id in uuids),
@@ -255,15 +262,20 @@ def test_student_group_leaderboard_ranking_and_privacy():
         # Unenrolled student blocked (403)
         assert client.get(f"/api/v1/groups/{g.id}/leaderboard", headers=out_headers).status_code == 403
 
-        # Enrolled student gets ranked list: s2 (99 pts) #1, s1 (85 pts) #2, with zero peer emails leaked
+        # Enrolled student gets ranked list: s2 (99 pts) #1, s1 (85 pts) #2, with peer private details stripped
         resp = client.get(f"/api/v1/groups/{g.id}/leaderboard", headers=s1_headers)
         assert resp.status_code == 200
         body = resp.json()
         assert body["my_rank"] == 2
         assert body["my_points"] == 85.0
-        assert body["leaderboard"][0]["student_id"] == str(s2.id)
-        assert body["leaderboard"][0]["total_points"] == 99.0
-        assert "email" not in body["leaderboard"][0]
+        assert body["leaderboard"][0] == {
+            "rank": 1,
+            "full_name": "Karimova Dilnoza",
+            "total_points": 99.0,
+            "is_me": False,
+        }
+        assert body["leaderboard"][1]["is_me"] is True
+        assert body["leaderboard"][1]["attendance_rate_pct"] == 100
     finally:
         app.dependency_overrides.clear()
 

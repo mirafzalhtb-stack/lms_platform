@@ -6,21 +6,62 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.v1.endpoints.assignments import IeltsSectionInput, PythonConfigInput
 from app.core.database import get_db
 from app.core.permissions import ensure_group_access, ensure_group_feature_enabled, require_roles
 from app.core.sanitize import sanitize_text
 from app.models.assignment import Assignment, IeltsQuestion, IeltsSection, PythonTaskConfig
 from app.models.center import AssignmentTemplate
+from app.models.course import CourseModule
 from app.models.enums import AssignmentType, IeltsQuestionType, UserRole
 from app.models.group import StudyGroup
+from app.models.lesson import Lesson
 from app.models.user import User
 
 router = APIRouter(prefix="/assignment-templates", tags=["Assignment Bank / Topshiriqlar bazasi"])
+
+
+def _sanitize_nested(value: Any, *, max_length: int = 2000) -> Any:
+    if isinstance(value, str):
+        return sanitize_text(value, max_length=max_length) or ""
+    if isinstance(value, list):
+        return [_sanitize_nested(v, max_length=max_length) for v in value]
+    if isinstance(value, dict):
+        return {
+            (sanitize_text(str(k), max_length=120) or str(k)[:120]): _sanitize_nested(v, max_length=max_length)
+            for k, v in value.items()
+        }
+    return value
+
+
+def _sanitize_ielts_sections(sections: list[IeltsSectionInput]) -> list[dict[str, Any]]:
+    sanitized: list[dict[str, Any]] = []
+    for s_idx, sec in enumerate(sections):
+        sanitized_questions: list[dict[str, Any]] = []
+        for q in sec.questions:
+            sanitized_questions.append({
+                "question_type": q.question_type.value,
+                "prompt": sanitize_text(q.prompt, max_length=4000) or "",
+                "options_json": _sanitize_nested(q.options_json or {}, max_length=1000),
+                "correct_answer_json": (
+                    _sanitize_nested(q.correct_answer_json, max_length=1000)
+                    if q.correct_answer_json is not None
+                    else None
+                ),
+                "points": str(q.points),
+            })
+        sanitized.append({
+            "title": sanitize_text(sec.title, max_length=220) or f"Section {s_idx + 1}",
+            "instructions": sanitize_text(sec.instructions, max_length=4000),
+            "passage_text": sanitize_text(sec.passage_text, max_length=20000),
+            "questions": sanitized_questions,
+        })
+    return sanitized
 
 
 class CreateTemplateRequest(BaseModel):
@@ -31,8 +72,8 @@ class CreateTemplateRequest(BaseModel):
     max_score: Decimal = Field(default=Decimal("100.00"), ge=Decimal("0"))
     is_shared: bool = True
     settings_json: dict[str, Any] = Field(default_factory=dict)
-    python_config_json: dict[str, Any] | None = None
-    ielts_sections_json: list[dict[str, Any]] | None = None
+    python_config_json: PythonConfigInput | None = None
+    ielts_sections_json: list[IeltsSectionInput] | None = None
 
 
 class AssignTemplateToGroupRequest(BaseModel):
@@ -91,6 +132,13 @@ async def create_assignment_template(
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.TEACHER)),
     db: AsyncSession = Depends(get_db),
 ):
+    py_json = body.python_config_json.model_dump(mode="json") if body.python_config_json is not None else None
+    ielts_json = (
+        _sanitize_ielts_sections(body.ielts_sections_json)
+        if body.ielts_sections_json is not None
+        else None
+    )
+
     tpl = AssignmentTemplate(
         created_by_id=actor.id,
         is_shared=body.is_shared,
@@ -100,8 +148,8 @@ async def create_assignment_template(
         assignment_type=body.assignment_type,
         max_score=body.max_score,
         settings_json=body.settings_json,
-        python_config_json=body.python_config_json,
-        ielts_sections_json=body.ielts_sections_json,
+        python_config_json=py_json,
+        ielts_sections_json=ielts_json,
     )
     db.add(tpl)
     await db.commit()
@@ -141,24 +189,24 @@ async def save_assignment_as_template(
         else None
     )
     ielts_json = (
-        [
-            {
-                "title": sec.title,
-                "instructions": sec.instructions,
-                "passage_text": sec.passage_text,
-                "questions": [
+        _sanitize_ielts_sections([
+            IeltsSectionInput(
+                title=sec.title,
+                instructions=sec.instructions,
+                passage_text=sec.passage_text,
+                questions=[
                     {
-                        "question_type": q.question_type.value,
+                        "question_type": q.question_type,
                         "prompt": q.prompt,
-                        "options_json": q.options_json,
+                        "options_json": q.options_json or {},
                         "correct_answer_json": q.correct_answer_json,
-                        "points": str(q.points),
+                        "points": q.points,
                     }
                     for q in sec.questions
                 ],
-            }
+            )
             for sec in assignment.ielts_sections
-        ]
+        ])
         if assignment.ielts_sections
         else None
     )
@@ -200,6 +248,44 @@ async def assign_template_to_group(
     elif tpl.assignment_type == AssignmentType.IELTS:
         await ensure_group_feature_enabled(db, actor, body.group_id, "ielts_module_enabled")
 
+    if body.lesson_id is not None:
+        lesson = await db.get(Lesson, body.lesson_id)
+        if not lesson:
+            raise HTTPException(status_code=404, detail="Dars topilmadi")
+        lesson_belongs = False
+        if lesson.group_id is not None:
+            lesson_belongs = lesson.group_id == body.group_id
+        elif lesson.course_module_id is not None:
+            target_group = await db.get(StudyGroup, body.group_id)
+            if target_group and target_group.course_module_id is not None:
+                if lesson.course_module_id == target_group.course_module_id:
+                    lesson_belongs = True
+                else:
+                    lesson_mod = await db.get(CourseModule, lesson.course_module_id)
+                    group_mod = await db.get(CourseModule, target_group.course_module_id)
+                    if lesson_mod and group_mod and lesson_mod.course_id == group_mod.course_id:
+                        lesson_belongs = True
+        if not lesson_belongs:
+            raise HTTPException(
+                status_code=400,
+                detail="Tanlangan dars ushbu guruhga tegishli emas.",
+            )
+
+    validated_py: PythonConfigInput | None = None
+    if tpl.assignment_type == AssignmentType.PYTHON and tpl.python_config_json:
+        try:
+            validated_py = PythonConfigInput.model_validate(tpl.python_config_json)
+        except ValidationError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid template python_config_json: {exc}") from exc
+
+    validated_ielts: list[dict[str, Any]] | None = None
+    if tpl.assignment_type == AssignmentType.IELTS and tpl.ielts_sections_json:
+        try:
+            parsed_sections = [IeltsSectionInput.model_validate(s) for s in tpl.ielts_sections_json]
+        except ValidationError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid template ielts_sections_json: {exc}") from exc
+        validated_ielts = _sanitize_ielts_sections(parsed_sections)
+
     assignment = Assignment(
         group_id=body.group_id,
         lesson_id=body.lesson_id,
@@ -214,39 +300,30 @@ async def assign_template_to_group(
     db.add(assignment)
     await db.flush()
 
-    if tpl.assignment_type == AssignmentType.PYTHON and tpl.python_config_json:
-        cfg = tpl.python_config_json
-        db.add(
-            PythonTaskConfig(
-                assignment_id=assignment.id,
-                starter_code=str(cfg.get("starter_code", "")),
-                reference_solution=cfg.get("reference_solution"),
-                time_limit_ms=int(cfg.get("time_limit_ms", 5000)),
-                test_cases=list(cfg.get("test_cases", [])),
-            )
-        )
+    if validated_py is not None:
+        db.add(PythonTaskConfig(assignment_id=assignment.id, **validated_py.model_dump()))
 
-    if tpl.assignment_type == AssignmentType.IELTS and tpl.ielts_sections_json:
-        for s_idx, sec_data in enumerate(tpl.ielts_sections_json):
+    if validated_ielts is not None:
+        for s_idx, sec_data in enumerate(validated_ielts):
             sec = IeltsSection(
                 assignment_id=assignment.id,
-                title=str(sec_data.get("title", f"Section {s_idx + 1}")),
-                instructions=sec_data.get("instructions"),
-                passage_text=sec_data.get("passage_text"),
+                title=sec_data["title"],
+                instructions=sec_data["instructions"],
+                passage_text=sec_data["passage_text"],
                 order_index=s_idx,
             )
             db.add(sec)
             await db.flush()
-            for q_idx, q_data in enumerate(sec_data.get("questions", [])):
+            for q_idx, q_data in enumerate(sec_data["questions"]):
                 db.add(
                     IeltsQuestion(
                         section_id=sec.id,
                         order_index=q_idx,
                         question_type=IeltsQuestionType(q_data["question_type"]),
-                        prompt=str(q_data.get("prompt", "")),
-                        options_json=dict(q_data.get("options_json") or {}),
-                        correct_answer_json=q_data.get("correct_answer_json"),
-                        points=Decimal(str(q_data.get("points", "1.00"))),
+                        prompt=q_data["prompt"],
+                        options_json=dict(q_data["options_json"] or {}),
+                        correct_answer_json=q_data["correct_answer_json"],
+                        points=Decimal(str(q_data["points"])),
                     )
                 )
 

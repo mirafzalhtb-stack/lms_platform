@@ -186,22 +186,31 @@ async def get_group_leaderboard(
     await ensure_group_access(db, current_user, group_id, check_payment_lock=False)
     data = await _compute_group_metrics(db, group_id)
 
-    leaderboard = [
-        {
-            "rank": s["rank"],
-            "student_id": s["student_id"],
-            "full_name": s["full_name"],
-            "is_me": s["student_id"] == current_user.id,
-            "total_points": s["total_points"],
-            "assignment_points": s["assignment_points"],
-            "activity_points": s["activity_points"],
-            "avg_activity_score": s["avg_activity_score"],
-            "attendance_rate_pct": s["attendance_rate_pct"],
-            "assignments_completed": s["assignments_completed"],
-            "assignments_total": s["assignments_total"],
-        }
-        for s in data["students"]
-    ]
+    is_student = current_user.role == UserRole.STUDENT
+    leaderboard: list[dict[str, Any]] = []
+    for s in data["students"]:
+        is_me = s["student_id"] == current_user.id
+        if is_student and not is_me:
+            leaderboard.append({
+                "rank": s["rank"],
+                "full_name": s["full_name"],
+                "total_points": s["total_points"],
+                "is_me": False,
+            })
+        else:
+            leaderboard.append({
+                "rank": s["rank"],
+                "student_id": s["student_id"],
+                "full_name": s["full_name"],
+                "is_me": is_me,
+                "total_points": s["total_points"],
+                "assignment_points": s["assignment_points"],
+                "activity_points": s["activity_points"],
+                "avg_activity_score": s["avg_activity_score"],
+                "attendance_rate_pct": s["attendance_rate_pct"],
+                "assignments_completed": s["assignments_completed"],
+                "assignments_total": s["assignments_total"],
+            })
     my_entry = next((x for x in leaderboard if x["is_me"]), None)
     return {
         "group": data["group"],

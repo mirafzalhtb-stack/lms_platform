@@ -264,6 +264,7 @@ async def set_enrollment_access_override(
     if not enrollment:
         raise HTTPException(status_code=404, detail="Enrollment not found")
     enrollment.access_override = body.access_override
+    enrollment.access_override_until = None
     await db.commit()
     return {"enrollment_id": enrollment.id, "access_override": enrollment.access_override}
 

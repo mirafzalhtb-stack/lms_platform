@@ -15,7 +15,7 @@ from app.core.permissions import ensure_group_access, get_current_user, require_
 from app.core.sanitize import sanitize_text
 from app.models.center import Announcement, AnnouncementRead
 from app.models.enums import EnrollmentStatus, UserRole
-from app.models.group import GroupEnrollment, GroupTeacher
+from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.user import User
 
 router = APIRouter(prefix="/announcements", tags=["Announcements / Bildirishnomalar"])
@@ -74,6 +74,41 @@ async def _visible_announcements_for_user(db: AsyncSession, user: User) -> list[
     return list((await db.scalars(stmt)).all())
 
 
+async def _is_announcement_visible_to_user(
+    db: AsyncSession,
+    user: User,
+    ann: Announcement,
+) -> bool:
+    if user.role in {UserRole.SUPER_ADMIN, UserRole.ADMIN}:
+        return True
+    if user.role == UserRole.TEACHER:
+        if ann.target_scope in {"all", "teachers"} or ann.created_by_id == user.id:
+            return True
+        if ann.target_scope == "group" and ann.target_group_id is not None:
+            assigned = await db.scalar(
+                select(GroupTeacher.id).where(
+                    GroupTeacher.group_id == ann.target_group_id,
+                    GroupTeacher.teacher_id == user.id,
+                )
+            )
+            return assigned is not None
+        return False
+
+    # Student
+    if ann.target_scope in {"all", "students"}:
+        return True
+    if ann.target_scope == "group" and ann.target_group_id is not None:
+        enrolled = await db.scalar(
+            select(GroupEnrollment.id).where(
+                GroupEnrollment.group_id == ann.target_group_id,
+                GroupEnrollment.student_id == user.id,
+                GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+            )
+        )
+        return enrolled is not None
+    return False
+
+
 @router.get("")
 async def list_announcements(
     current_user: User = Depends(get_current_user),
@@ -123,15 +158,24 @@ async def create_announcement(
     actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.TEACHER)),
     db: AsyncSession = Depends(get_db),
 ):
-    if actor.role == UserRole.TEACHER:
-        if body.target_scope != "group" or not body.target_group_id:
-            raise HTTPException(
-                status_code=403,
-                detail="Ustoz faqat o'z guruhlariga e'lon yubora oladi.",
-            )
-        await ensure_group_access(db, actor, body.target_group_id, require_teach_access=True)
-    elif body.target_scope == "group" and not body.target_group_id:
-        raise HTTPException(status_code=400, detail="Guruh tanlanishi kerak")
+    if body.target_scope == "group":
+        if not body.target_group_id:
+            if actor.role == UserRole.TEACHER:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Ustoz faqat o'z guruhlariga e'lon yubora oladi.",
+                )
+            raise HTTPException(status_code=400, detail="Guruh tanlanishi kerak")
+        target_group = await db.get(StudyGroup, body.target_group_id)
+        if not target_group:
+            raise HTTPException(status_code=404, detail="Guruh topilmadi")
+        if actor.role == UserRole.TEACHER:
+            await ensure_group_access(db, actor, body.target_group_id, require_teach_access=True)
+    elif actor.role == UserRole.TEACHER:
+        raise HTTPException(
+            status_code=403,
+            detail="Ustoz faqat o'z guruhlariga e'lon yubora oladi.",
+        )
 
     ann = Announcement(
         title=sanitize_text(body.title, max_length=200) or body.title[:200],
@@ -153,7 +197,7 @@ async def mark_announcement_read(
     db: AsyncSession = Depends(get_db),
 ):
     ann = await db.get(Announcement, announcement_id)
-    if not ann:
+    if not ann or not await _is_announcement_visible_to_user(db, current_user, ann):
         raise HTTPException(status_code=404, detail="E'lon topilmadi")
 
     existing = await db.scalar(

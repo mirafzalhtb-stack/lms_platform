@@ -83,7 +83,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
             const style = podiumStyles[idx];
             return (
               <div
-                key={st.student_id}
+                key={st.student_id ?? `${st.rank}-${st.full_name}`}
                 className={`rounded-xl border-2 p-4 flex flex-col items-center text-center space-y-2 ${style.ring} ${
                   st.is_me ? "ring-2 ring-indigo-500" : ""
                 }`}
@@ -103,10 +103,14 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                   )}
                 </div>
                 <div className="text-xl font-extrabold text-indigo-700">{st.total_points} ball</div>
-                <div className="text-[11px] text-slate-500">
-                  Vazifa: {st.assignment_points} • Faollik: {st.activity_points}
-                  {st.attendance_rate_pct !== null && ` • Davomat: ${st.attendance_rate_pct}%`}
-                </div>
+                {st.assignment_points !== undefined && (
+                  <div className="text-[11px] text-slate-500">
+                    Vazifa: {st.assignment_points} • Faollik: {st.activity_points ?? 0}
+                    {st.attendance_rate_pct !== null &&
+                      st.attendance_rate_pct !== undefined &&
+                      ` • Davomat: ${st.attendance_rate_pct}%`}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -134,7 +138,7 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
             <tbody className="divide-y divide-slate-100">
               {data.leaderboard.map((st) => (
                 <tr
-                  key={st.student_id}
+                  key={st.student_id ?? `${st.rank}-${st.full_name}`}
                   className={
                     st.is_me
                       ? "bg-indigo-50/80 font-medium"
@@ -169,19 +173,31 @@ export const GroupLeaderboardPanel: React.FC<{ groupId: string }> = ({ groupId }
                     </div>
                   </td>
                   <td className="px-4 py-3 text-center">
-                    <span className="font-semibold text-slate-800">{st.assignment_points} ball</span>
-                    <div className="text-[10px] text-slate-400">
-                      {st.assignments_completed}/{st.assignments_total} bajarilgan
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-center">
-                    <span className="font-semibold text-amber-700">{st.activity_points} ball</span>
-                    {st.avg_activity_score !== null && (
-                      <div className="text-[10px] text-slate-400">o&apos;rtacha {st.avg_activity_score}</div>
+                    {st.assignment_points !== undefined ? (
+                      <>
+                        <span className="font-semibold text-slate-800">{st.assignment_points} ball</span>
+                        <div className="text-[10px] text-slate-400">
+                          {st.assignments_completed ?? 0}/{st.assignments_total ?? 0} bajarilgan
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-slate-300">—</span>
                     )}
                   </td>
                   <td className="px-4 py-3 text-center">
-                    {st.attendance_rate_pct !== null ? (
+                    {st.activity_points !== undefined ? (
+                      <>
+                        <span className="font-semibold text-amber-700">{st.activity_points} ball</span>
+                        {st.avg_activity_score !== null && st.avg_activity_score !== undefined && (
+                          <div className="text-[10px] text-slate-400">o&apos;rtacha {st.avg_activity_score}</div>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    {st.attendance_rate_pct !== null && st.attendance_rate_pct !== undefined ? (
                       <span
                         className={`px-2 py-0.5 rounded-full font-semibold ${
                           st.attendance_rate_pct >= 80

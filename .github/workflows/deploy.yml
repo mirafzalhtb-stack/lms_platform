@@ -73,6 +73,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          npm audit --omit=dev --audit-level=high
           npm run build
 
       - name: Test Nginx real-IP and rate-limit rules

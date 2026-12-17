@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,6 +19,10 @@ from app.models.group import GroupEnrollment, GroupTeacher
 from app.models.user import User
 
 router = APIRouter(prefix="/requests", tags=["Student Requests / Arizalar"])
+
+MAX_PENDING_REQUESTS_PER_STUDENT = 3
+DEFAULT_EXTENSION_DAYS = 7
+MAX_EXTENSION_DAYS = 60
 
 RequestTypeLiteral = Literal[
     "freeze",
@@ -42,6 +46,7 @@ class CreateStudentRequestBody(BaseModel):
 class ReviewStudentRequestBody(BaseModel):
     action: Literal["approve", "reject"]
     review_note: str | None = Field(default=None, max_length=1000)
+    extra_days: int | None = Field(default=None, ge=1, le=MAX_EXTENSION_DAYS)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -50,6 +55,21 @@ async def create_student_request(
     student: User = Depends(require_roles(UserRole.STUDENT)),
     db: AsyncSession = Depends(get_db),
 ):
+    pending_count = (
+        await db.scalar(
+            select(func.count(StudentRequest.id)).where(
+                StudentRequest.student_id == student.id,
+                StudentRequest.status == "pending",
+            )
+        )
+        or 0
+    )
+    if pending_count >= MAX_PENDING_REQUESTS_PER_STUDENT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Bir vaqtning o'zida ko'pi bilan {MAX_PENDING_REQUESTS_PER_STUDENT} ta kutilayotgan ariza yuborishingiz mumkin.",
+        )
+
     if body.group_id is not None:
         enrolled = await db.scalar(
             select(GroupEnrollment.id).where(
@@ -145,6 +165,12 @@ async def review_student_request(
     if not req:
         raise HTTPException(status_code=404, detail="Ariza topilmadi")
 
+    if req.status != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Faqat kutilayotgan (pending) arizani ko'rib chiqish mumkin.",
+        )
+
     if actor.role == UserRole.TEACHER:
         if req.request_type != "support_class" or not req.group_id:
             raise HTTPException(
@@ -160,13 +186,15 @@ async def review_student_request(
         if not assigned:
             raise HTTPException(status_code=403, detail="Ushbu guruh sizga biriktirilmagan")
 
+    now = datetime.now(timezone.utc)
     req.status = "approved" if body.action == "approve" else "rejected"
     req.reviewed_by_id = actor.id
-    req.reviewed_at = datetime.now(timezone.utc)
+    req.reviewed_at = now
     req.review_note = sanitize_text(body.review_note, max_length=1000)
 
-    # Auto-unlock group lessons when Admin/Super Admin approves a payment extension request
+    # Temporarily unlock group lessons when Admin/Super Admin approves a payment extension request
     auto_unlocked = False
+    access_override_until: datetime | None = None
     if (
         body.action == "approve"
         and req.request_type == "payment_extension"
@@ -181,7 +209,14 @@ async def review_student_request(
             )
         )
         if enrollment:
+            requested_days = body.extra_days if body.extra_days is not None else req.extra_days
+            extension_days = min(
+                MAX_EXTENSION_DAYS,
+                max(1, requested_days if requested_days is not None else DEFAULT_EXTENSION_DAYS),
+            )
             enrollment.access_override = AccessOverride.FORCE_UNLOCK
+            enrollment.access_override_until = now + timedelta(days=extension_days)
+            access_override_until = enrollment.access_override_until
             auto_unlocked = True
 
     await db.commit()
@@ -190,4 +225,5 @@ async def review_student_request(
         "status": req.status,
         "review_note": req.review_note,
         "auto_unlocked": auto_unlocked,
+        "access_override_until": access_override_until,
     }

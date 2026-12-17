@@ -1076,16 +1076,16 @@ export interface AnnouncementItem {
 
 export interface GroupLeaderboardEntry {
   rank: number;
-  student_id: string;
+  student_id?: string;
   full_name: string;
   is_me: boolean;
   total_points: number;
-  assignment_points: number;
-  activity_points: number;
-  avg_activity_score: number | null;
-  attendance_rate_pct: number | null;
-  assignments_completed: number;
-  assignments_total: number;
+  assignment_points?: number;
+  activity_points?: number;
+  avg_activity_score?: number | null;
+  attendance_rate_pct?: number | null;
+  assignments_completed?: number;
+  assignments_total?: number;
 }
 
 export interface GroupLeaderboardResponse {

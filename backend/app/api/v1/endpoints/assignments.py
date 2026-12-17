@@ -121,25 +121,151 @@ def _tag_client_reported_test_results(results: list[dict[str, Any]]) -> list[dic
     return tagged
 
 
+def _has_non_empty_json_value(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (int, float, Decimal, bool)):
+        return True
+    if isinstance(value, (list, tuple, set)):
+        return any(_has_non_empty_json_value(v) for v in value)
+    if isinstance(value, dict):
+        return any(_has_non_empty_json_value(v) for v in value.values())
+    return bool(value)
+
+
+def _compute_python_public_auto_score(
+    assignment: Assignment,
+    test_results: list[dict[str, Any]] | None,
+) -> tuple[Decimal, int, int] | None:
+    """
+    Computes a provisional score proportional to passed PUBLIC test cases only.
+    Hidden test cases are never counted from client-reported data.
+    """
+    py_cfg = getattr(assignment, "python_config", None)
+    configured_cases = list(py_cfg.test_cases or []) if py_cfg else []
+    public_cases = [
+        tc for tc in configured_cases if isinstance(tc, dict) and not tc.get("is_hidden")
+    ]
+    if not public_cases:
+        return None
+
+    hidden_ids = {
+        str(tc["id"])
+        for tc in configured_cases
+        if isinstance(tc, dict) and tc.get("is_hidden") and tc.get("id") is not None
+    }
+    hidden_names = {
+        str(tc["name"])
+        for tc in configured_cases
+        if isinstance(tc, dict) and tc.get("is_hidden") and tc.get("name") is not None
+    }
+
+    public_id_to_idx: dict[str, int] = {}
+    public_name_to_idx: dict[str, int] = {}
+    for idx, tc in enumerate(public_cases):
+        if tc.get("id") is not None:
+            public_id_to_idx[str(tc["id"])] = idx
+        if tc.get("name") is not None:
+            public_name_to_idx[str(tc["name"])] = idx
+
+    has_identifiers = bool(public_id_to_idx or public_name_to_idx)
+    matched_public_indices: set[int] = set()
+
+    for pos, item in enumerate(test_results or []):
+        if not isinstance(item, dict):
+            continue
+        if item.get("is_hidden"):
+            continue
+        if item.get("passed") is not True:
+            continue
+
+        item_id = str(item["id"]) if item.get("id") is not None else None
+        item_name = str(item["name"]) if item.get("name") is not None else None
+        if (item_id and item_id in hidden_ids) or (item_name and item_name in hidden_names):
+            continue
+
+        if has_identifiers:
+            if item_id is not None and item_id in public_id_to_idx:
+                matched_public_indices.add(public_id_to_idx[item_id])
+            elif item_name is not None and item_name in public_name_to_idx:
+                matched_public_indices.add(public_name_to_idx[item_name])
+        elif pos < len(public_cases):
+            matched_public_indices.add(pos)
+
+    total_public = len(public_cases)
+    passed_public = min(len(matched_public_indices), total_public)
+    proportional = (
+        (Decimal(passed_public) * assignment.max_score) / Decimal(total_public)
+    ).quantize(Decimal("0.01"))
+    final_score = min(assignment.max_score, max(Decimal("0.00"), proportional))
+    return final_score, passed_public, total_public
+
+
 def _apply_auto_grade_if_enabled(
     assignment: Assignment,
     sub: Submission,
     *,
     objective_points: Decimal | None = None,
-) -> None:
-    """When grading_mode == 'auto', grades the submission immediately within [0, max_score]."""
+    file_count: int | None = None,
+    source_code: str | None = None,
+    test_results: list[dict[str, Any]] | None = None,
+    has_ielts_content: bool | None = None,
+) -> str | None:
+    """
+    When grading_mode == 'auto', grades non-empty submissions within [0, max_score]:
+      - Never awards points for empty submissions (empty code / no files / empty text).
+      - PYTHON + auto: scores proportionally from passed PUBLIC test cases only,
+        marks it 'auto_client_reported', and keeps status SUBMITTED for teacher confirmation.
+      - FILE + auto: scores only when at least one file is uploaded.
+      - IELTS + auto: scores objective answers (or auto_grade_score for non-empty writing).
+    """
     settings = assignment.settings_json or {}
     if settings.get("grading_mode") != "auto":
-        return
+        return None
 
     now = datetime.now(timezone.utc)
-    if assignment.assignment_type == AssignmentType.IELTS and objective_points is not None:
-        final_score = min(assignment.max_score, max(Decimal("0"), objective_points))
+
+    if assignment.assignment_type == AssignmentType.PYTHON:
+        py_sub = getattr(sub, "python_submission", None)
+        effective_code = source_code if source_code is not None else (py_sub.source_code if py_sub else "")
+        if not (effective_code or "").strip():
+            return None
+        effective_results = (
+            test_results
+            if test_results is not None
+            else (py_sub.test_results_json if py_sub else [])
+        )
+        computed = _compute_python_public_auto_score(assignment, effective_results)
+        if computed is None:
+            return None
+        final_score, passed_public, total_public = computed
         sub.score = final_score
-        sub.status = SubmissionStatus.GRADED
-        sub.graded_at = now
-        sub.teacher_feedback = "Avtomatik baholandi (test javoblari asosida)"
-        return
+        sub.status = SubmissionStatus.SUBMITTED
+        sub.graded_at = None
+        sub.teacher_feedback = (
+            f"auto_client_reported ({passed_public}/{total_public} public test o'tdi — o'qituvchi tasdiqlashi kerak)"
+        )
+        return "auto_client_reported"
+
+    if assignment.assignment_type == AssignmentType.FILE_UPLOAD:
+        effective_files = file_count if file_count is not None else len(getattr(sub, "files", []) or [])
+        if effective_files < 1:
+            return None
+    elif assignment.assignment_type == AssignmentType.IELTS:
+        if has_ielts_content is None:
+            answers = getattr(sub, "ielts_answers", []) or []
+            has_ielts_content = any(_has_non_empty_json_value(a.answer_json) for a in answers)
+        if not has_ielts_content:
+            return None
+        if objective_points is not None:
+            final_score = min(assignment.max_score, max(Decimal("0"), objective_points))
+            sub.score = final_score
+            sub.status = SubmissionStatus.GRADED
+            sub.graded_at = now
+            sub.teacher_feedback = "Avtomatik baholandi (test javoblari asosida)"
+            return "auto"
 
     raw_auto = settings.get("auto_grade_score", assignment.max_score)
     try:
@@ -151,6 +277,7 @@ def _apply_auto_grade_if_enabled(
     sub.status = SubmissionStatus.GRADED
     sub.graded_at = now
     sub.teacher_feedback = "Avtomatik baholandi (topshiriq yuklangani asosida)"
+    return "auto"
 
 
 class PythonConfigInput(BaseModel):
@@ -284,7 +411,7 @@ async def list_group_assignments(
             bucket = sub_stats.setdefault(s.assignment_id, {"submitted": set(), "graded": set()})
             if s.attempt_number > 0:
                 bucket["submitted"].add(s.student_id)
-            if s.status == SubmissionStatus.GRADED or s.score is not None:
+            if s.status == SubmissionStatus.GRADED:
                 bucket["graded"].add(s.student_id)
 
     output = []
@@ -677,9 +804,9 @@ async def submit_file_assignment(
             await storage.delete(saved_key)
         raise
 
-    _apply_auto_grade_if_enabled(assignment, sub)
+    _apply_auto_grade_if_enabled(assignment, sub, file_count=len(saved_keys))
     await db.commit()
-    return {"submission_id": sub.id, "status": sub.status, "file_count": len(files), "score": sub.score}
+    return {"submission_id": sub.id, "status": sub.status, "file_count": len(saved_keys), "score": sub.score}
 
 
 @router.post("/assignments/{assignment_id}/submit/python", status_code=status.HTTP_201_CREATED)
@@ -689,7 +816,11 @@ async def submit_python_assignment(
     student: User = Depends(require_roles(UserRole.STUDENT)),
     db: AsyncSession = Depends(get_db),
 ):
-    assignment = await db.get(Assignment, assignment_id)
+    assignment = await db.scalar(
+        select(Assignment)
+        .options(selectinload(Assignment.python_config))
+        .where(Assignment.id == assignment_id)
+    )
     if not assignment or assignment.assignment_type != AssignmentType.PYTHON:
         raise HTTPException(status_code=404, detail="Python assignment not found")
     await ensure_group_access(db, student, assignment.group_id)
@@ -733,9 +864,19 @@ async def submit_python_assignment(
     payload["execution_runtime"] = PythonRuntime.PYODIDE
     payload["test_results_json"] = _tag_client_reported_test_results(body.test_results_json)
     db.add(PythonSubmission(submission_id=sub.id, **payload))
-    _apply_auto_grade_if_enabled(assignment, sub)
+    grading_source = _apply_auto_grade_if_enabled(
+        assignment,
+        sub,
+        source_code=body.source_code,
+        test_results=body.test_results_json,
+    )
     await db.commit()
-    return {"submission_id": sub.id, "status": sub.status, "score": sub.score}
+    return {
+        "submission_id": sub.id,
+        "status": sub.status,
+        "score": sub.score,
+        "grading_source": grading_source,
+    }
 
 
 @router.post("/assignments/{assignment_id}/submit/ielts", status_code=status.HTTP_201_CREATED)
@@ -830,10 +971,12 @@ async def submit_ielts_assignment(
             )
         )
 
+    has_ielts_content = any(_has_non_empty_json_value(item.answer_json) for item in body.answers)
     _apply_auto_grade_if_enabled(
         assignment,
         sub,
         objective_points=total_objective_points if has_objective else None,
+        has_ielts_content=has_ielts_content,
     )
     await db.commit()
     return {"submission_id": sub.id, "status": sub.status, "score": sub.score}
@@ -1035,7 +1178,7 @@ async def get_assignment_roster(
 
         if latest is None:
             row_status = "not_submitted"
-        elif latest.status == SubmissionStatus.GRADED or latest.score is not None:
+        elif latest.status == SubmissionStatus.GRADED:
             row_status = "graded"
         else:
             row_status = "submitted"

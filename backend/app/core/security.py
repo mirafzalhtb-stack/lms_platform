@@ -15,6 +15,7 @@ from app.core.config import get_settings
 
 settings = get_settings()
 password_hasher = PasswordHash.recommended()
+DUMMY_PASSWORD_HASH: str = password_hasher.hash("dummy-constant-time-verification-placeholder")
 INITIAL_PASSWORD_VALIDITY_DAYS = 14
 
 CYRILLIC_TO_LATIN_FIRST: dict[str, str] = {

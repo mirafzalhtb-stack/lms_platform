@@ -48,6 +48,10 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        try:
+            await auth.cleanup_old_login_attempts()
+        except Exception as exc:
+            logger.warning("Startup login_attempts cleanup skipped: %s", exc)
         task = asyncio.create_task(_crm_auto_sync_loop())
         try:
             yield

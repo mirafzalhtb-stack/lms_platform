@@ -67,6 +67,7 @@ async def evaluate_student_group_access(
     group_id: uuid.UUID,
     *,
     today: date | None = None,
+    now: datetime | None = None,
 ) -> PaymentAccessState:
     """
     Monthly tuition rule:
@@ -76,8 +77,24 @@ async def evaluate_student_group_access(
       - If student has NOT paid for the current billing month after both the grace period and due_day,
         lessons are blocked.
       - Admin/Super Admin can override per enrollment via `force_unlock` or `force_lock`.
+      - When `force_unlock` has an `access_override_until` timestamp that has passed, it is treated
+        as no override and normal payment lock rules apply again.
     """
-    d = today or datetime.now(timezone.utc).date()
+    real_now = datetime.now(timezone.utc)
+    if now is not None:
+        effective_now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        d = today or effective_now.date()
+    elif today is not None:
+        d = today
+        effective_now = (
+            real_now
+            if today == real_now.date()
+            else datetime(today.year, today.month, today.day, 12, 0, tzinfo=timezone.utc)
+        )
+    else:
+        effective_now = real_now
+        d = real_now.date()
+
     month = current_billing_month(d)
     settings = await get_or_create_payment_settings(db)
 
@@ -89,6 +106,12 @@ async def evaluate_student_group_access(
         )
     )
     override = enrollment.access_override if enrollment else AccessOverride.AUTO
+    override_until = getattr(enrollment, "access_override_until", None) if enrollment else None
+    if override == AccessOverride.FORCE_UNLOCK and override_until is not None:
+        if override_until.tzinfo is None:
+            override_until = override_until.replace(tzinfo=timezone.utc)
+        if effective_now >= override_until:
+            override = AccessOverride.AUTO
 
     # Look up specific group payment first, else student-wide payment for current month
     payments = (
