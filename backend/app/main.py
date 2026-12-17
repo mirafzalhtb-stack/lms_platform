@@ -10,6 +10,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.endpoints import (
     admin,
+    analytics,
+    announcements,
     assignments,
     attendance,
     auth,
@@ -19,7 +21,9 @@ from app.api.v1.endpoints import (
     payments,
     presentations,
     reminders,
+    requests,
     schedule,
+    templates,
 )
 from app.core.config import Settings, get_settings, validate_startup_settings
 from app.services.crm_import_service import run_scheduled_crm_sync_tick
@@ -114,6 +118,10 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         attendance.router,
         schedule.router,
         payments.router,
+        requests.router,
+        analytics.router,
+        announcements.router,
+        templates.router,
     ):
         application.include_router(router, prefix=active_settings.API_V1_PREFIX)
 

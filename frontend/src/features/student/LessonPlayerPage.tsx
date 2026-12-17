@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import axios from "axios";
-import { ArrowLeft, CheckCircle2, ClipboardList, Download, FileCode2, FileText, Film, Lock, Receipt } from "lucide-react";
+import { ArrowLeft, BookOpen, CheckCircle2, ClipboardList, Download, FileCode2, FileText, Film, Lock, Receipt, Trophy } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
 import { lmsApi, type AssignmentSummary } from "../../api/endpoints";
 import type { Lesson, LessonMaterial, StudyGroup } from "../../types/lms";
+import { GroupLeaderboardPanel } from "../../components/analytics/GroupLeaderboardPanel";
 import { HtmlPresentationFrame } from "../../components/viewers/HtmlPresentationFrame";
 import { VideoPlayerWithNotes } from "../../components/viewers/VideoPlayerWithNotes";
 import { PaymentSubmitModal } from "./PaymentSubmitModal";
@@ -12,6 +13,7 @@ import { PaymentSubmitModal } from "./PaymentSubmitModal";
 export const LessonPlayerPage: React.FC = () => {
   const { groupId = "" } = useParams();
   const [searchParams] = useSearchParams();
+  const [viewTab, setViewTab] = useState<"lessons" | "leaderboard">("lessons");
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [activeMaterial, setActiveMaterial] = useState<LessonMaterial | null>(null);
@@ -74,7 +76,7 @@ export const LessonPlayerPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link
             to="/student"
@@ -84,9 +86,32 @@ export const LessonPlayerPage: React.FC = () => {
           </Link>
           <h1 className="text-2xl font-bold text-slate-900">Interactive Lesson Player</h1>
         </div>
+
+        <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1">
+          <button
+            type="button"
+            onClick={() => setViewTab("lessons")}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              viewTab === "lessons" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" /> Darslar va Vazifalar
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab("leaderboard")}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              viewTab === "leaderboard" ? "bg-amber-500 text-white" : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5" /> Guruh Reytingi
+          </button>
+        </div>
       </div>
 
-      {paymentBlockReason ? (
+      {viewTab === "leaderboard" ? (
+        <GroupLeaderboardPanel groupId={groupId} />
+      ) : paymentBlockReason ? (
         <div className="bg-white border border-rose-200 rounded-2xl p-10 max-w-xl mx-auto text-center space-y-4 shadow-sm">
           <div className="w-14 h-14 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
             <Lock className="w-7 h-7" />

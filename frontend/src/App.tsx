@@ -18,6 +18,11 @@ import { AssignmentWorkspacePage } from "./features/student/AssignmentWorkspaceP
 import { SchedulePage } from "./features/schedule/SchedulePage";
 import { CoursesListPage } from "./features/courses/CoursesListPage";
 import { CourseDetailPage } from "./features/courses/CourseDetailPage";
+import { RequestsPage } from "./features/center/RequestsPage";
+import { NotificationsPage } from "./features/center/NotificationsPage";
+import { PerformanceAnalyticsPage } from "./features/center/PerformanceAnalyticsPage";
+import { AssignmentTemplatesPage } from "./features/center/AssignmentTemplatesPage";
+import { StudentLeaderboardPage } from "./features/student/StudentLeaderboardPage";
 
 const queryClient = new QueryClient();
 
@@ -143,6 +148,56 @@ export const App: React.FC = () => {
                 <RoleGuard allowed={["super_admin", "admin", "teacher", "student"]}>
                   <AppShell>
                     <SchedulePage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/requests"
+              element={
+                <RoleGuard allowed={["super_admin", "admin", "teacher", "student"]}>
+                  <AppShell>
+                    <RequestsPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/notifications"
+              element={
+                <RoleGuard allowed={["super_admin", "admin", "teacher", "student"]}>
+                  <AppShell>
+                    <NotificationsPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/analytics"
+              element={
+                <RoleGuard allowed={["super_admin", "admin", "teacher"]}>
+                  <AppShell>
+                    <PerformanceAnalyticsPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/templates"
+              element={
+                <RoleGuard allowed={["super_admin", "teacher"]}>
+                  <AppShell>
+                    <AssignmentTemplatesPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/student/leaderboard"
+              element={
+                <RoleGuard allowed={["student"]}>
+                  <AppShell>
+                    <StudentLeaderboardPage />
                   </AppShell>
                 </RoleGuard>
               }

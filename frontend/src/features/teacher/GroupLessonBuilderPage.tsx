@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpCircle,
+  BookmarkPlus,
   BookCopy,
   Check,
   CheckCircle2,
@@ -19,13 +20,15 @@ import {
   Plus,
   Save,
   Trash2,
+  Trophy,
   Unlock,
   Youtube,
 } from "lucide-react";
 import { getApiErrorMessage } from "../../api/client";
-import { lmsApi, type AssignmentSummary, type AvailableCourseLevelsDTO } from "../../api/endpoints";
+import { centerApi, lmsApi, type AssignmentSummary, type AvailableCourseLevelsDTO } from "../../api/endpoints";
 import { useToast } from "../../components/ui/ToastContext";
 import type { Lesson, LessonMaterial, StudyGroup } from "../../types/lms";
+import { GroupLeaderboardPanel } from "../../components/analytics/GroupLeaderboardPanel";
 import { FileDropzone } from "../../components/viewers/FileDropzone";
 import { HtmlPresentationFrame } from "../../components/viewers/HtmlPresentationFrame";
 import { AssignmentBuilderModal } from "./assignments/AssignmentBuilderModal";
@@ -39,7 +42,7 @@ export const GroupLessonBuilderPage: React.FC = () => {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [updatingLevel, setUpdatingLevel] = useState(false);
-  const [tab, setTab] = useState<"lessons" | "assignments" | "attendance">("lessons");
+  const [tab, setTab] = useState<"lessons" | "assignments" | "attendance" | "leaderboard">("lessons");
   const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null);
 
   const [lessonTitle, setLessonTitle] = useState("");
@@ -241,6 +244,15 @@ export const GroupLessonBuilderPage: React.FC = () => {
     }
   };
 
+  const handleSaveToTemplateBank = async (assignmentId: string) => {
+    try {
+      await centerApi.saveAssignmentToBank(assignmentId, true);
+      notify("Topshiriq 'Topshiriqlar bazasi'ga saqlandi (boshqa guruhlarga ham biriktirish mumkin).", "success");
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Bazaga saqlab bo'lmadi."), "error");
+    }
+  };
+
   const handleChangeGroupLevel = async (moduleId: string | null) => {
     setUpdatingLevel(true);
     try {
@@ -416,10 +428,20 @@ export const GroupLessonBuilderPage: React.FC = () => {
           >
             Davomat & Faollik
           </button>
+          <button
+            onClick={() => setTab("leaderboard")}
+            className={`px-3.5 py-1.5 rounded-md text-sm font-medium inline-flex items-center gap-1 cursor-pointer ${
+              tab === "leaderboard" ? "bg-amber-500 text-white" : "text-slate-600"
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5" /> Reyting
+          </button>
         </div>
       </div>
 
-      {tab === "attendance" ? (
+      {tab === "leaderboard" ? (
+        <GroupLeaderboardPanel groupId={groupId} />
+      ) : tab === "attendance" ? (
         <AttendanceTab groupId={groupId} />
       ) : tab === "lessons" ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -936,6 +958,14 @@ export const GroupLessonBuilderPage: React.FC = () => {
                           >
                             <ClipboardCheck className="w-3.5 h-3.5" /> Natijalarni ko&apos;rish
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveToTemplateBank(a.id)}
+                            className="p-1.5 text-slate-400 hover:text-emerald-600 cursor-pointer"
+                            title="Topshiriqlar bazasiga saqlash"
+                          >
+                            <BookmarkPlus className="w-4 h-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => {

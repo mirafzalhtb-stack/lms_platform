@@ -25,6 +25,7 @@ from app.models.enums import (
 )
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
 from app.models.lesson import Lesson, LessonMaterial
+from app.models.payment import PaymentSettings
 from app.models.submission import IeltsAnswer, PythonSubmission, Submission
 from app.models.user import User
 
@@ -81,6 +82,11 @@ class _IntegrityFakeSession:
             return self.assignments.get(pk)
         if model is StudyGroup:
             return self.groups.get(pk)
+        if model is PaymentSettings and pk == 1:
+            return PaymentSettings(id=1, default_due_day=15, auto_block_enabled=False)
+        return None
+
+    async def refresh(self, obj):
         return None
 
     async def scalar(self, stmt):
@@ -119,7 +125,7 @@ class _IntegrityFakeSession:
                 1 for s in self.submissions.values() if s.assignment_id == aid and s.student_id == sid
             )
 
-        if "submissions.attempt_number" in sql:
+        if "SELECT submissions.attempt_number" in sql and "submissions.id" not in sql.split("FROM")[0]:
             aid = next((u for u in uuids if u in self.assignments), None)
             sid = next((u for u in uuids if u in self.users), None)
             attempts = [

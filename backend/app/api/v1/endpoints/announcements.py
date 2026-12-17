@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.core.permissions import ensure_group_access, get_current_user, require_roles
+from app.core.sanitize import sanitize_text
+from app.models.center import Announcement, AnnouncementRead
+from app.models.enums import EnrollmentStatus, UserRole
+from app.models.group import GroupEnrollment, GroupTeacher
+from app.models.user import User
+
+router = APIRouter(prefix="/announcements", tags=["Announcements / Bildirishnomalar"])
+
+
+class CreateAnnouncementRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    body: str = Field(min_length=3, max_length=3000)
+    priority: Literal["normal", "important", "urgent"] = "normal"
+    target_scope: Literal["all", "students", "teachers", "group"] = "all"
+    target_group_id: uuid.UUID | None = None
+
+
+async def _visible_announcements_for_user(db: AsyncSession, user: User) -> list[Announcement]:
+    stmt = (
+        select(Announcement)
+        .options(selectinload(Announcement.target_group), selectinload(Announcement.created_by))
+        .order_by(Announcement.created_at.desc())
+        .limit(100)
+    )
+    if user.role in {UserRole.SUPER_ADMIN, UserRole.ADMIN}:
+        return list((await db.scalars(stmt)).all())
+
+    if user.role == UserRole.TEACHER:
+        group_ids = list(
+            (
+                await db.scalars(
+                    select(GroupTeacher.group_id).where(GroupTeacher.teacher_id == user.id)
+                )
+            ).all()
+        )
+        filters = [
+            Announcement.target_scope.in_(["all", "teachers"]),
+            Announcement.created_by_id == user.id,
+        ]
+        if group_ids:
+            filters.append(Announcement.target_group_id.in_(group_ids))
+        stmt = stmt.where(or_(*filters))
+        return list((await db.scalars(stmt)).all())
+
+    # Student
+    group_ids = list(
+        (
+            await db.scalars(
+                select(GroupEnrollment.group_id).where(
+                    GroupEnrollment.student_id == user.id,
+                    GroupEnrollment.status == EnrollmentStatus.ACTIVE,
+                )
+            )
+        ).all()
+    )
+    filters = [Announcement.target_scope.in_(["all", "students"])]
+    if group_ids:
+        filters.append(Announcement.target_group_id.in_(group_ids))
+    stmt = stmt.where(or_(*filters))
+    return list((await db.scalars(stmt)).all())
+
+
+@router.get("")
+async def list_announcements(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = await _visible_announcements_for_user(db, current_user)
+    if not rows:
+        return {"unread_count": 0, "items": []}
+
+    ann_ids = [r.id for r in rows]
+    read_ids = set(
+        (
+            await db.scalars(
+                select(AnnouncementRead.announcement_id).where(
+                    AnnouncementRead.user_id == current_user.id,
+                    AnnouncementRead.announcement_id.in_(ann_ids),
+                )
+            )
+        ).all()
+    )
+
+    items = []
+    unread_count = 0
+    for r in rows:
+        is_read = (r.id in read_ids) or (r.created_by_id == current_user.id)
+        if not is_read:
+            unread_count += 1
+        items.append({
+            "id": r.id,
+            "title": r.title,
+            "body": r.body,
+            "priority": r.priority,
+            "target_scope": r.target_scope,
+            "target_group_id": r.target_group_id,
+            "target_group_name": r.target_group.name if r.target_group else None,
+            "created_by_id": r.created_by_id,
+            "created_by_name": r.created_by.full_name if r.created_by else "Ma'muriyat",
+            "created_at": r.created_at,
+            "is_read": is_read,
+        })
+    return {"unread_count": unread_count, "items": items}
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_announcement(
+    body: CreateAnnouncementRequest,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.TEACHER)),
+    db: AsyncSession = Depends(get_db),
+):
+    if actor.role == UserRole.TEACHER:
+        if body.target_scope != "group" or not body.target_group_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Ustoz faqat o'z guruhlariga e'lon yubora oladi.",
+            )
+        await ensure_group_access(db, actor, body.target_group_id, require_teach_access=True)
+    elif body.target_scope == "group" and not body.target_group_id:
+        raise HTTPException(status_code=400, detail="Guruh tanlanishi kerak")
+
+    ann = Announcement(
+        title=sanitize_text(body.title, max_length=200) or body.title[:200],
+        body=sanitize_text(body.body, max_length=3000) or "",
+        priority=body.priority,
+        target_scope=body.target_scope,
+        target_group_id=body.target_group_id if body.target_scope == "group" else None,
+        created_by_id=actor.id,
+    )
+    db.add(ann)
+    await db.commit()
+    return {"id": ann.id, "title": ann.title}
+
+
+@router.post("/{announcement_id}/read")
+async def mark_announcement_read(
+    announcement_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ann = await db.get(Announcement, announcement_id)
+    if not ann:
+        raise HTTPException(status_code=404, detail="E'lon topilmadi")
+
+    existing = await db.scalar(
+        select(AnnouncementRead).where(
+            AnnouncementRead.announcement_id == announcement_id,
+            AnnouncementRead.user_id == current_user.id,
+        )
+    )
+    if not existing:
+        db.add(
+            AnnouncementRead(
+                announcement_id=announcement_id,
+                user_id=current_user.id,
+                read_at=datetime.now(timezone.utc),
+            )
+        )
+        await db.commit()
+    return {"status": "read"}
+
+
+@router.post("/read-all")
+async def mark_all_announcements_read(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = await _visible_announcements_for_user(db, current_user)
+    if not rows:
+        return {"marked": 0}
+    ann_ids = [r.id for r in rows]
+    already = set(
+        (
+            await db.scalars(
+                select(AnnouncementRead.announcement_id).where(
+                    AnnouncementRead.user_id == current_user.id,
+                    AnnouncementRead.announcement_id.in_(ann_ids),
+                )
+            )
+        ).all()
+    )
+    now = datetime.now(timezone.utc)
+    marked = 0
+    for aid in ann_ids:
+        if aid not in already:
+            db.add(AnnouncementRead(announcement_id=aid, user_id=current_user.id, read_at=now))
+            marked += 1
+    await db.commit()
+    return {"marked": marked}
+
+
+@router.delete("/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_announcement(
+    announcement_id: uuid.UUID,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.TEACHER)),
+    db: AsyncSession = Depends(get_db),
+):
+    ann = await db.get(Announcement, announcement_id)
+    if not ann:
+        raise HTTPException(status_code=404, detail="E'lon topilmadi")
+    if actor.role == UserRole.TEACHER and ann.created_by_id != actor.id:
+        raise HTTPException(status_code=403, detail="Faqat o'zingiz yaratgan e'lonni o'chira olasiz")
+    await db.delete(ann)
+    await db.commit()

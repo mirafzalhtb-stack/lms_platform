@@ -1032,3 +1032,246 @@ export const paymentsApi = {
     return data;
   },
 };
+
+export type StudentRequestType =
+  | "freeze"
+  | "group_transfer"
+  | "support_class"
+  | "payment_extension"
+  | "certificate"
+  | "other";
+
+export interface StudentRequestItem {
+  id: string;
+  student_id: string;
+  student_name: string;
+  student_email: string | null;
+  group_id: string | null;
+  group_name: string | null;
+  request_type: StudentRequestType;
+  status: "pending" | "approved" | "rejected";
+  title: string;
+  details: string;
+  desired_date: string | null;
+  extra_days: number | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  created_at: string;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  title: string;
+  body: string;
+  priority: "normal" | "important" | "urgent";
+  target_scope: "all" | "students" | "teachers" | "group";
+  target_group_id: string | null;
+  target_group_name: string | null;
+  created_by_id: string | null;
+  created_by_name: string;
+  created_at: string;
+  is_read: boolean;
+}
+
+export interface GroupLeaderboardEntry {
+  rank: number;
+  student_id: string;
+  full_name: string;
+  is_me: boolean;
+  total_points: number;
+  assignment_points: number;
+  activity_points: number;
+  avg_activity_score: number | null;
+  attendance_rate_pct: number | null;
+  assignments_completed: number;
+  assignments_total: number;
+}
+
+export interface GroupLeaderboardResponse {
+  group: { id: string; name: string; code: string; subject: string | null };
+  total_students: number;
+  my_rank: number | null;
+  my_points: number | null;
+  leaderboard: GroupLeaderboardEntry[];
+}
+
+export interface GroupGradebookResponse {
+  group: { id: string; name: string; code: string; subject: string | null };
+  assignments: Array<{
+    id: string;
+    title: string;
+    assignment_type: AssignmentType;
+    max_score: number;
+  }>;
+  max_possible_assignment_points: number;
+  students: Array<{
+    rank: number;
+    student_id: string;
+    full_name: string;
+    email: string;
+    assignment_points: number;
+    activity_points: number;
+    avg_activity_score: number | null;
+    total_points: number;
+    attendance_rate_pct: number | null;
+    attended_sessions: number;
+    total_sessions: number;
+    consecutive_absences: number;
+    assignments_completed: number;
+    assignments_total: number;
+    assignment_scores: Record<string, number | null>;
+    at_risk: boolean;
+    risk_reasons: string[];
+  }>;
+}
+
+export interface PerformanceOverviewResponse {
+  generated_at: string;
+  summary: {
+    total_groups: number;
+    total_enrollments: number;
+    at_risk_count: number;
+    avg_attendance_pct: number | null;
+  };
+  groups: Array<{
+    group_id: string;
+    group_name: string;
+    group_code: string;
+    subject: string | null;
+    student_count: number;
+    assignment_count: number;
+    avg_attendance_pct: number | null;
+    avg_points: number;
+    at_risk_count: number;
+  }>;
+  at_risk_students: Array<{
+    student_id: string;
+    full_name: string;
+    email: string;
+    group_id: string;
+    group_name: string;
+    attendance_rate_pct: number | null;
+    assignments_completed: number;
+    assignments_total: number;
+    risk_reasons: string[];
+  }>;
+  top_students: Array<{
+    student_id: string;
+    full_name: string;
+    group_id: string;
+    group_name: string;
+    total_points: number;
+    attendance_rate_pct: number | null;
+  }>;
+}
+
+export interface AssignmentTemplateItem {
+  id: string;
+  title: string;
+  subject: string | null;
+  instructions: string | null;
+  assignment_type: AssignmentType;
+  max_score: number;
+  is_shared: boolean;
+  grading_mode: "manual" | "auto";
+  created_by_id: string | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export const centerApi = {
+  // Student Requests (Arizalar)
+  listRequests: async (params?: { status?: string; request_type?: string }) => {
+    const { data } = await apiClient.get<StudentRequestItem[]>("/requests", { params });
+    return data;
+  },
+  createRequest: async (payload: {
+    request_type: StudentRequestType;
+    group_id?: string | null;
+    title: string;
+    details: string;
+    desired_date?: string | null;
+    extra_days?: number | null;
+  }) => {
+    const { data } = await apiClient.post("/requests", payload);
+    return data;
+  },
+  reviewRequest: async (
+    requestId: string,
+    payload: { action: "approve" | "reject"; review_note?: string }
+  ) => {
+    const { data } = await apiClient.post<{
+      id: string;
+      status: string;
+      review_note: string | null;
+      auto_unlocked: boolean;
+    }>(`/requests/${requestId}/review`, payload);
+    return data;
+  },
+
+  // Leaderboard, Gradebook & Performance Analytics
+  getGroupLeaderboard: async (groupId: string) => {
+    const { data } = await apiClient.get<GroupLeaderboardResponse>(`/groups/${groupId}/leaderboard`);
+    return data;
+  },
+  getGroupGradebook: async (groupId: string) => {
+    const { data } = await apiClient.get<GroupGradebookResponse>(`/groups/${groupId}/gradebook`);
+    return data;
+  },
+  getPerformanceOverview: async () => {
+    const { data } = await apiClient.get<PerformanceOverviewResponse>("/analytics/performance");
+    return data;
+  },
+
+  // Announcements (Bildirishnomalar)
+  listAnnouncements: async () => {
+    const { data } = await apiClient.get<{ unread_count: number; items: AnnouncementItem[] }>(
+      "/announcements"
+    );
+    return data;
+  },
+  createAnnouncement: async (payload: {
+    title: string;
+    body: string;
+    priority: "normal" | "important" | "urgent";
+    target_scope: "all" | "students" | "teachers" | "group";
+    target_group_id?: string | null;
+  }) => {
+    const { data } = await apiClient.post("/announcements", payload);
+    return data;
+  },
+  markAnnouncementRead: async (id: string) => {
+    await apiClient.post(`/announcements/${id}/read`);
+  },
+  markAllAnnouncementsRead: async () => {
+    await apiClient.post("/announcements/read-all");
+  },
+  deleteAnnouncement: async (id: string) => {
+    await apiClient.delete(`/announcements/${id}`);
+  },
+
+  // Assignment Templates (Topshiriqlar bazasi)
+  listTemplates: async (params?: { assignment_type?: AssignmentType; subject?: string }) => {
+    const { data } = await apiClient.get<AssignmentTemplateItem[]>("/assignment-templates", { params });
+    return data;
+  },
+  saveAssignmentToBank: async (assignmentId: string, is_shared = true) => {
+    const { data } = await apiClient.post(
+      `/assignment-templates/from-assignment/${assignmentId}`,
+      null,
+      { params: { is_shared } }
+    );
+    return data;
+  },
+  assignTemplateToGroup: async (
+    templateId: string,
+    payload: { group_id: string; lesson_id?: string | null; due_at?: string | null; custom_title?: string | null }
+  ) => {
+    const { data } = await apiClient.post(`/assignment-templates/${templateId}/assign`, payload);
+    return data;
+  },
+  deleteTemplate: async (templateId: string) => {
+    await apiClient.delete(`/assignment-templates/${templateId}`);
+  },
+};

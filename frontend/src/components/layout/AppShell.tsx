@@ -1,18 +1,24 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
+  BarChart3,
+  Bell,
   BookCopy,
+  BookMarked,
   BookOpen,
   CalendarDays,
   ChevronRight,
+  ClipboardList,
   Code2,
   GraduationCap,
   LayoutDashboard,
   LogOut,
   Search,
   ShieldCheck,
+  Trophy,
   Users,
 } from "lucide-react";
+import { centerApi } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
 
 const ROLE_LABELS = {
@@ -26,6 +32,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (!user || user.must_change_password) return;
+    void centerApi
+      .listAnnouncements()
+      .then((res) => setUnreadCount(res.unread_count))
+      .catch(() => undefined);
+  }, [user?.id, location.pathname]);
 
   if (!user) return <>{children}</>;
 
@@ -40,13 +55,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 label: user.role === "super_admin" ? "Super Admin Panel" : "Admin Panel",
                 icon: ShieldCheck,
               },
+              { to: "/requests", label: "Arizalar", icon: ClipboardList },
+              { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
             ],
           },
           {
-            heading: "KONTENT",
+            heading: "KONTENT & NAZORAT",
             items: [
               { to: "/courses", label: "Kurslar", icon: BookCopy },
               { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
+              { to: "/analytics", label: "Ko'rsatkichlar & Qaydnoma", icon: BarChart3 },
+              ...(user.role === "super_admin"
+                ? [{ to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked }]
+                : []),
             ],
           },
         ]
@@ -57,11 +78,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               items: [
                 { to: "/teacher", label: "Mening guruhlarim", icon: LayoutDashboard },
                 { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
+                { to: "/analytics", label: "Ko'rsatkichlar & Qaydnoma", icon: BarChart3 },
               ],
             },
             {
-              heading: "KONTENT",
-              items: [{ to: "/courses", label: "Kurslar", icon: BookCopy }],
+              heading: "KONTENT & BAZA",
+              items: [
+                { to: "/courses", label: "Kurslar", icon: BookCopy },
+                { to: "/templates", label: "Topshiriqlar bazasi", icon: BookMarked },
+              ],
+            },
+            {
+              heading: "ALOQA",
+              items: [
+                { to: "/requests", label: "Arizalar", icon: ClipboardList },
+                { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
+              ],
             },
           ]
         : [
@@ -69,7 +101,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               heading: "O'QUV JARAYONI",
               items: [
                 { to: "/student", label: "Mening kurslarim", icon: BookOpen },
+                { to: "/student/leaderboard", label: "Guruh Reytingi", icon: Trophy },
                 { to: "/schedule", label: "Raspisaniya", icon: CalendarDays },
+              ],
+            },
+            {
+              heading: "MUROJAAT & E'LONLAR",
+              items: [
+                { to: "/requests", label: "Arizalarim", icon: ClipboardList },
+                { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
               ],
             },
           ];
@@ -80,11 +120,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     ? "Kurslar"
     : location.pathname.startsWith("/schedule")
       ? "Raspisaniya"
-      : location.pathname.startsWith("/admin")
-        ? "Boshqaruv paneli"
-        : location.pathname.startsWith("/teacher")
-          ? "O'qituvchi paneli"
-          : "Talaba paneli";
+      : location.pathname.startsWith("/requests")
+        ? "Arizalar"
+        : location.pathname.startsWith("/notifications")
+          ? "Bildirishnomalar"
+          : location.pathname.startsWith("/analytics")
+            ? "Talabalar ko'rsatkichi"
+            : location.pathname.startsWith("/templates")
+              ? "Topshiriqlar bazasi"
+              : location.pathname.startsWith("/student/leaderboard")
+                ? "Guruh Reytingi"
+                : location.pathname.startsWith("/admin")
+                  ? "Boshqaruv paneli"
+                  : location.pathname.startsWith("/teacher")
+                    ? "O'qituvchi paneli"
+                    : "Talaba paneli";
 
   return (
     <div className="min-h-screen flex bg-[#f6f8fc] text-slate-900">
@@ -108,7 +158,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </div>
               {sec.items.map((item) => {
                 const Icon = item.icon;
-                const active = location.pathname.startsWith(item.to);
+                const active =
+                  item.to === "/student"
+                    ? location.pathname === "/student" ||
+                      location.pathname.startsWith("/student/groups") ||
+                      location.pathname.startsWith("/student/assignments")
+                    : location.pathname.startsWith(item.to);
                 return (
                   <Link
                     key={item.to}
@@ -192,6 +247,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           <div className="flex items-center gap-3">
+            <Link
+              to="/notifications"
+              className="relative p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 transition"
+              title="Bildirishnomalar"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              )}
+            </Link>
             <div className="text-right hidden sm:block">
               <div className="text-xs font-semibold text-slate-900 leading-tight">{user.full_name}</div>
               <div className="text-[11px] flex items-center justify-end gap-1.5">
