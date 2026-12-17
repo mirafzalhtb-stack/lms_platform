@@ -13,10 +13,14 @@ import {
   GraduationCap,
   LayoutDashboard,
   LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   ShieldCheck,
   Trophy,
   Users,
+  X,
 } from "lucide-react";
 import { centerApi } from "../../api/endpoints";
 import { useAuth } from "../../app/AuthContext";
@@ -33,6 +37,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const location = useLocation();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarHidden, setDesktopSidebarHidden] = useState(false);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!user || user.must_change_password) return;
@@ -138,16 +157,43 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   return (
     <div className="min-h-screen flex bg-[#f6f8fc] text-slate-900">
-      {/* Dark Navy Sidebar inspired by EduLMS */}
-      <aside className="w-60 bg-[#0b1120] text-slate-300 flex flex-col shrink-0 border-r border-slate-800/80">
-        <div className="h-14 px-4 flex items-center gap-2.5 border-b border-slate-800/80">
-          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-sm">
-            <GraduationCap className="w-4 h-4" />
+      {/* Mobile Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px] lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Dark Navy Sidebar (off-canvas drawer on mobile, collapsible on desktop) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 lg:w-60 bg-[#0b1120] text-slate-300 flex flex-col shrink-0 border-r border-slate-800/80 transition-transform duration-200 ease-out ${
+          mobileMenuOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+        } ${
+          desktopSidebarHidden
+            ? "lg:-translate-x-full lg:fixed"
+            : "lg:static lg:translate-x-0"
+        }`}
+      >
+        <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-slate-800/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-sm shrink-0">
+              <GraduationCap className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-semibold text-xs text-white truncate">LMS Platform</div>
+              <div className="text-[10px] text-slate-400 truncate">Learning Management</div>
+            </div>
           </div>
-          <div className="min-w-0">
-            <div className="font-semibold text-xs text-white truncate">LMS Platform</div>
-            <div className="text-[10px] text-slate-400 truncate">Learning Management</div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            aria-label="Menyuni yopish"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         <nav className="flex-1 p-3 space-y-5 overflow-y-auto">
@@ -168,7 +214,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <Link
                     key={item.to}
                     to={item.to}
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-xs font-medium transition ${
                       active
                         ? "bg-blue-600/20 text-blue-400 border border-blue-500/30"
                         : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
@@ -220,6 +267,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="p-3 border-t border-slate-800/80">
           <button
             onClick={async () => {
+              setMobileMenuOpen(false);
               await logout();
               navigate("/login");
             }}
@@ -230,14 +278,40 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       </aside>
 
-      {/* Main Content Area with White Topbar */}
+      {/* Main Content Area with Sticky White Topbar */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500">
-              <span>LMS</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              <span className="font-semibold text-slate-800">{breadcrumbTitle}</span>
+        <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            {/* Mobile drawer toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+              aria-label="Menyuni ochish"
+              aria-expanded={mobileMenuOpen}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {/* Desktop sidebar hide/show toggle */}
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarHidden((v) => !v)}
+              className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+              title={desktopSidebarHidden ? "Menyuni ko'rsatish" : "Menyuni yashirish"}
+              aria-label={desktopSidebarHidden ? "Menyuni ko'rsatish" : "Menyuni yashirish"}
+            >
+              {desktopSidebarHidden ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
+              <span className="hidden sm:inline">LMS</span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline shrink-0" />
+              <span className="font-semibold text-slate-800 truncate">{breadcrumbTitle}</span>
             </div>
 
             <div className="hidden md:flex items-center gap-2 ml-4 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-400 w-64">
@@ -246,7 +320,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               to="/notifications"
               className="relative p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 transition"
@@ -267,13 +341,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <span className="text-emerald-600 font-medium">Online</span>
               </div>
             </div>
-            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0">
               {user.full_name.slice(0, 2).toUpperCase()}
             </div>
           </div>
         </header>
 
-        <main className="flex-1 min-w-0 p-5 lg:p-6 overflow-y-auto">{children}</main>
+        <main className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6 overflow-y-auto">{children}</main>
       </div>
     </div>
   );
