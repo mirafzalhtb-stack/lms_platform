@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     SEED_ADMIN_PASSWORD: str = "Admin12345!"
     SEED_ADMIN_NAME: str = "Super Admin"
 
+    # Optional observability (enabled only when SENTRY_DSN is set)
+    SENTRY_DSN: str = ""
+
 
 def validate_startup_settings(cfg: Settings) -> None:
     """Enforces strong secret configuration when ENVIRONMENT == 'production'."""

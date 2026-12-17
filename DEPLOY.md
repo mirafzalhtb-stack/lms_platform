@@ -193,7 +193,7 @@ It should return `<VM_PUBLIC_IP>`.
 On the server as `deploy`:
 ```bash
 cd /opt/lms
-chmod +x scripts/deploy.sh scripts/backup.sh scripts/restore_from_drive.sh
+chmod +x scripts/deploy.sh scripts/backup.sh scripts/restore_from_drive.sh scripts/healthcheck_alert.sh
 ./scripts/deploy.sh
 ```
 
@@ -443,3 +443,63 @@ A backup is only real if you have tested restoring it. Once a month (takes ~5 mi
   rm -rf /tmp/lms-restore-test
   ```
 - [ ] **7. Verify alerts & logs:** Confirm Telegram daily success notifications are arriving and `./backups/backup.log` shows no errors. Record the test date in your ops log.
+
+---
+
+## Monitoring & Alerting (Free & Simple)
+
+### 1. Health Endpoints
+- **`GET /health`** — lightweight liveness check (no DB or disk I/O), used by load balancers, tunnels, and external uptime monitors.
+- **`GET /health/ready`** — readiness check that tests PostgreSQL (`SELECT 1`, 2s timeout) and writes/reads/deletes a tiny temp file in storage. Returns `200` when healthy or `503` listing which check failed (without leaking secrets).
+
+### 2. Local Health, Disk & Backup Alerts (`scripts/healthcheck_alert.sh`)
+`scripts/healthcheck_alert.sh` runs every **5 minutes** and checks:
+1. `GET /health/ready` returns HTTP `200`.
+2. Free disk space on the app filesystem is at least **15%**.
+3. Latest local DB backup (`backups/lms_db_*.sql.gz`) is younger than **26 hours**.
+
+Alerts are sent via Telegram (`TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALERT_CHAT_ID` in `.env`), throttled to **at most once per hour** per check (state stored in `backups/.healthcheck_alert.state`), with an automatic **`RECOVERED`** message when the check passes again.
+
+**Linux `cron` (every 5 minutes):**
+```cron
+*/5 * * * * /opt/lms/scripts/healthcheck_alert.sh >> /opt/lms/backups/healthcheck.log 2>&1
+```
+
+**Windows Task Scheduler (every 5 minutes via PowerShell as Administrator):**
+```powershell
+$RepoDir = "C:\lms-platform"   # Change to your actual repo path
+$BashExe = "C:\Program Files\Git\bin\bash.exe"
+$Action = New-ScheduledTaskAction `
+  -Execute $BashExe `
+  -Argument "-lc 'cd ""$RepoDir"" && ./scripts/healthcheck_alert.sh >> ./backups/healthcheck.log 2>&1'"
+$Trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+  -RepetitionInterval (New-TimeSpan -Minutes 5) `
+  -RepetitionDuration (New-TimeSpan -Days 3650)
+Register-ScheduledTask `
+  -TaskName "LMS Healthcheck Alert" `
+  -Action $Action `
+  -Trigger $Trigger `
+  -Description "Checks /health/ready, disk space, and backup freshness every 5 minutes"
+```
+
+### 3. Free External Uptime Monitor (UptimeRobot → Telegram)
+
+> **Why an external monitor is required:** `scripts/healthcheck_alert.sh` runs on the same laptop or VM as the LMS. If that laptop loses power, goes to sleep, loses internet, or freezes, the local script cannot run to tell you it is down. An external monitor pings your public URL from outside and alerts you immediately.
+
+Set up **UptimeRobot** (free tier: 50 monitors, 5-minute interval):
+1. Sign up at [uptimerobot.com](https://uptimerobot.com) (Free plan).
+2. Add a Telegram notification channel:
+   - Go to **Integrations & API** (or **My Settings → Alert Contacts**) → **Add Alert Contact**.
+   - Choose **Telegram** (or use UptimeRobot's official Telegram bot / Webhook to your Telegram bot) and follow the one-click link to bind your Telegram account or ops group.
+3. Click **+ New Monitor**:
+   - **Monitor Type:** `HTTP(s)`
+   - **Friendly Name:** `LMS Platform`
+   - **URL:** `https://<YOUR_DOMAIN>/health` *(use `/health`, not `/health/ready`, so external pings stay cheap and never hammer the DB)*
+   - **Monitoring Interval:** `5 minutes`
+   - **Alert Contacts to Notify:** select your Telegram contact.
+4. Click **Create Monitor**. Test by briefly stopping Caddy (`docker compose -f docker-compose.prod.yml stop caddy`) and confirming you receive both the **Down** alert and the **Up** recovery alert in Telegram.
+
+### 4. Optional Error Tracking (Sentry) & Structured Logs
+- **Sentry (optional, free Developer tier):** set `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend) in `.env` and rebuild (`docker compose -f docker-compose.prod.yml up -d --build`). Leave both empty to keep Sentry completely disabled.
+  - Configured with `traces_sample_rate=0.1`, `send_default_pii=False`, no session replay, and scrubbing for `Authorization`, cookies, passwords, and tokens.
+- **Structured JSON logs & rotation:** the backend logs every HTTP request as single-line JSON (`request_id`, `method`, `path`, `status`, `duration_ms`, `user_id`) and returns `X-Request-ID`. All services in `docker-compose.prod.yml` use Docker `json-file` log rotation (`max-size: 10m`, `max-file: 5`) so logs never fill the disk.

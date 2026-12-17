@@ -1,12 +1,16 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+import re
+import time
 import uuid
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.endpoints import (
     admin,
@@ -26,9 +30,15 @@ from app.api.v1.endpoints import (
     templates,
 )
 from app.core.config import Settings, get_settings, validate_startup_settings
+from app.core.database import get_db
+from app.core.observability import configure_json_logging, init_sentry
+from app.core.storage import get_storage_provider
 from app.services.crm_import_service import run_scheduled_crm_sync_tick
 
 logger = logging.getLogger("lms.api")
+http_logger = logging.getLogger("lms.http")
+SAFE_REQUEST_ID_RE = re.compile(r"[^A-Za-z0-9._-]")
+HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
 
 
 async def _crm_auto_sync_loop() -> None:
@@ -43,6 +53,8 @@ async def _crm_auto_sync_loop() -> None:
 def create_app(cfg: Settings | None = None) -> FastAPI:
     active_settings = cfg or get_settings()
     validate_startup_settings(active_settings)
+    configure_json_logging()
+    init_sentry(active_settings)
 
     is_prod = active_settings.ENVIRONMENT == "production"
 
@@ -81,10 +93,43 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def add_security_and_trace_headers(request: Request, call_next):
-        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
-        response = await call_next(request)
+        raw_rid = request.headers.get("X-Request-ID") or ""
+        cleaned_rid = SAFE_REQUEST_ID_RE.sub("", raw_rid)[:64]
+        request_id = cleaned_rid or uuid.uuid4().hex[:16]
+        request.state.request_id = request_id
+        start = time.perf_counter()
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            http_logger.error(
+                "http_request_error",
+                extra={
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": 500,
+                    "duration_ms": duration_ms,
+                    "user_id": getattr(request.state, "user_id", None),
+                },
+            )
+            raise
+
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = request_id
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        http_logger.info(
+            "http_request",
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "duration_ms": duration_ms,
+                "user_id": getattr(request.state, "user_id", None),
+            },
+        )
         return response
 
     @application.exception_handler(IntegrityError)
@@ -132,6 +177,51 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     @application.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @application.get("/health/ready")
+    async def health_ready(db: AsyncSession = Depends(get_db)):
+        checks: dict[str, str] = {"database": "ok", "storage": "ok"}
+
+        # 1. Database connectivity check (SELECT 1 with 2s timeout)
+        try:
+            await asyncio.wait_for(db.execute(text("SELECT 1")), timeout=HEALTH_CHECK_TIMEOUT_SECONDS)
+        except Exception as exc:
+            logger.warning("Readiness DB check failed: %s", type(exc).__name__)
+            checks["database"] = "failed"
+
+        # 2. Storage write/read/delete probe with a tiny temp file
+        probe_key = f".healthcheck/ready_{uuid.uuid4().hex}.tmp"
+        probe_payload = b"ok"
+        storage = None
+        try:
+            storage = get_storage_provider()
+            await asyncio.wait_for(
+                storage.save(probe_key, probe_payload, "text/plain"),
+                timeout=HEALTH_CHECK_TIMEOUT_SECONDS,
+            )
+            read_back = await asyncio.wait_for(
+                storage.read(probe_key),
+                timeout=HEALTH_CHECK_TIMEOUT_SECONDS,
+            )
+            if read_back != probe_payload:
+                checks["storage"] = "failed"
+        except Exception as exc:
+            logger.warning("Readiness storage check failed: %s", type(exc).__name__)
+            checks["storage"] = "failed"
+        finally:
+            if storage is not None:
+                try:
+                    await asyncio.wait_for(storage.delete(probe_key), timeout=HEALTH_CHECK_TIMEOUT_SECONDS)
+                except Exception:
+                    pass
+
+        failed = [name for name, state in checks.items() if state != "ok"]
+        if failed:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"status": "unhealthy", "checks": checks, "failed": failed},
+            )
+        return {"status": "ok", "checks": checks}
 
     return application
 
