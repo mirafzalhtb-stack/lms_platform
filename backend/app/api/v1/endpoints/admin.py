@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,7 +14,7 @@ from app.core.security import INITIAL_PASSWORD_VALIDITY_DAYS, build_initial_pass
 from app.models.course import CourseModule
 from app.models.enums import EnrollmentStatus, UserRole
 from app.models.group import GroupEnrollment, GroupTeacher, StudyGroup
-from app.models.user import RefreshToken, TeacherFeaturePermission, User
+from app.models.user import MfaBackupCode, MfaChallenge, RefreshToken, TeacherFeaturePermission, User
 from app.services.audit_service import audit, role_label_uz
 
 router = APIRouter(
@@ -82,6 +82,7 @@ async def list_users(
             "role": u.role,
             "is_active": u.is_active,
             "must_change_password": u.must_change_password,
+            "mfa_enabled": bool(u.mfa_enabled),
             "features": (
                 {
                     "python_compiler_enabled": u.feature_permissions.python_compiler_enabled,
@@ -281,6 +282,50 @@ async def reset_user_password(
         "random_password": plain_pwd if is_random else None,
         "initial_password_expires_at": user.initial_password_expires_at,
     }
+
+
+@router.post("/users/{user_id}/reset-mfa")
+async def reset_user_mfa(
+    user_id: uuid.UUID,
+    request: Request,
+    actor: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Allows SUPER_ADMIN to reset another user's MFA (never their own without code) and revokes refresh tokens."""
+    if user_id == actor.id:
+        raise HTTPException(
+            status_code=400,
+            detail="O'zingizning MFA sozlamangizni bu yerdan tiklay olmaysiz. Favqulodda holatda server CLI skriptidan foydalaning.",
+        )
+
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now = datetime.now(timezone.utc)
+    old_enabled = bool(user.mfa_enabled)
+    user.mfa_enabled = False
+    user.mfa_secret_encrypted = None
+    user.mfa_last_used_step = None
+
+    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == user.id))
+    await db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == user.id))
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await audit(
+        db,
+        actor,
+        "mfa.reset",
+        ("user", user.id),
+        f"{role_label_uz(actor.role)} {actor.full_name} {user.full_name} ({user.email}) uchun MFA ni tikladi",
+        changes={"mfa_enabled": {"old": old_enabled, "new": False}},
+        request=request,
+    )
+    await db.commit()
+    return {"id": user.id, "email": user.email, "mfa_enabled": False}
 
 
 @router.put("/teachers/{teacher_id}/permissions")

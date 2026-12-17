@@ -159,6 +159,16 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const handleResetMfa = async (u: AdminUserItem) => {
+    try {
+      await adminApi.resetUserMfa(u.id);
+      notify(`${u.full_name} uchun MFA tiklandi va barcha sessiyalar yakunlandi.`, "success");
+      await loadAll();
+    } catch (err) {
+      notify(getApiErrorMessage(err, "MFA tiklashda xatolik yuz berdi."), "error");
+    }
+  };
+
   const handleToggleUserActive = async (u: AdminUserItem) => {
     try {
       await adminApi.toggleUserActive(u.id, !u.is_active);
@@ -398,6 +408,15 @@ export const AdminDashboardPage: React.FC = () => {
                         >
                           <KeyRound className="w-3 h-3" /> Parolni tiklash
                         </button>
+                        {isSuperAdmin && a.mfa_enabled && a.id !== user?.id && (
+                          <button
+                            type="button"
+                            onClick={() => void handleResetMfa(a)}
+                            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 font-medium cursor-pointer"
+                          >
+                            MFA tiklash
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleToggleUserActive(a)}
@@ -486,6 +505,15 @@ export const AdminDashboardPage: React.FC = () => {
                     >
                       <KeyRound className="w-3.5 h-3.5" /> Parolni tiklash
                     </button>
+                    {isSuperAdmin && t.mfa_enabled && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResetMfa(t)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 text-xs font-medium cursor-pointer"
+                      >
+                        MFA tiklash
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleToggleUserActive(t)}
@@ -520,6 +548,15 @@ export const AdminDashboardPage: React.FC = () => {
                     >
                       <KeyRound className="w-3 h-3" /> Parolni tiklash
                     </button>
+                    {isSuperAdmin && s.mfa_enabled && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResetMfa(s)}
+                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 font-medium cursor-pointer"
+                      >
+                        MFA tiklash
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleToggleUserActive(s)}

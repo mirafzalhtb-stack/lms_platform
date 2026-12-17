@@ -286,6 +286,14 @@ async def get_material_file_content(
                     "message": "Davom etish uchun avval boshlang'ich parolingizni o'zgartiring.",
                 },
             )
+        if user.role in {UserRole.SUPER_ADMIN, UserRole.ADMIN} and not bool(user.mfa_enabled):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "MFA_SETUP_REQUIRED",
+                    "message": "Administratorlar uchun ikki bosqichli tasdiqlash (MFA) yoqilishi shart.",
+                },
+            )
         await ensure_lesson_access(db, user, material.lesson, override_group_id=material.override_group_id)
     else:
         raise HTTPException(status_code=401, detail="Missing authentication token")

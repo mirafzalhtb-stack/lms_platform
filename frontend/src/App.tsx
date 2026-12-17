@@ -8,6 +8,7 @@ import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ToastProvider } from "./components/ui/ToastContext";
 import { LoginPage } from "./features/auth/LoginPage";
 import { ChangePasswordPage } from "./features/auth/ChangePasswordPage";
+import { MfaSetupPage } from "./features/auth/MfaSetupPage";
 import { AdminDashboardPage } from "./features/admin/AdminDashboardPage";
 import { AuditLogsPage } from "./features/admin/AuditLogsPage";
 import { TeacherDashboardPage } from "./features/teacher/TeacherDashboardPage";
@@ -32,6 +33,7 @@ const HomeRedirect: React.FC = () => {
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
   if (user.must_change_password) return <Navigate to="/change-password" replace />;
+  if (user.mfa_required && !user.mfa_enabled) return <Navigate to="/mfa-setup" replace />;
   if (user.role === "super_admin" || user.role === "admin") return <Navigate to="/admin" replace />;
   if (user.role === "teacher") return <Navigate to="/teacher" replace />;
   return <Navigate to="/student" replace />;
@@ -47,6 +49,7 @@ export const App: React.FC = () => {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
+            <Route path="/mfa-setup" element={<MfaSetupPage standalone />} />
             <Route path="/" element={<HomeRedirect />} />
 
             <Route
@@ -204,6 +207,16 @@ export const App: React.FC = () => {
               }
             />
 
+            <Route
+              path="/security"
+              element={
+                <RoleGuard allowed={["super_admin", "admin", "teacher", "student"]}>
+                  <AppShell>
+                    <MfaSetupPage />
+                  </AppShell>
+                </RoleGuard>
+              }
+            />
             <Route
               path="/audit-logs"
               element={

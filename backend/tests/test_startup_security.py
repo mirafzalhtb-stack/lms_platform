@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, validate_startup_settings
@@ -13,25 +14,48 @@ def test_production_startup_rejects_short_jwt_secret():
     cfg = Settings(
         ENVIRONMENT="production",
         JWT_SECRET_KEY="too-short-secret-key",
+        MFA_ENCRYPTION_KEY=Fernet.generate_key().decode(),
     )
     with pytest.raises(RuntimeError, match="at least 48 characters"):
         validate_startup_settings(cfg)
 
 
 def test_production_startup_rejects_placeholder_jwt_secret():
+    fernet_key = Fernet.generate_key().decode()
     for weak in (
         "CHANGE_ME_" + "x" * 50,
         "replace-with-a-strong-64-char-random-secret-key-for-production",
         "dev-insecure-change-me-" + "a" * 40,
     ):
-        cfg = Settings(ENVIRONMENT="production", JWT_SECRET_KEY=weak)
+        cfg = Settings(ENVIRONMENT="production", JWT_SECRET_KEY=weak, MFA_ENCRYPTION_KEY=fernet_key)
         with pytest.raises(RuntimeError, match="placeholder"):
             validate_startup_settings(cfg)
 
 
+def test_production_startup_rejects_missing_or_invalid_mfa_key():
+    strong_secret = secrets.token_urlsafe(64)
+    with pytest.raises(RuntimeError, match="MFA_ENCRYPTION_KEY"):
+        validate_startup_settings(
+            Settings(ENVIRONMENT="production", JWT_SECRET_KEY=strong_secret, MFA_ENCRYPTION_KEY="")
+        )
+    with pytest.raises(RuntimeError, match="MFA_ENCRYPTION_KEY"):
+        validate_startup_settings(
+            Settings(
+                ENVIRONMENT="production",
+                JWT_SECRET_KEY=strong_secret,
+                MFA_ENCRYPTION_KEY="not-a-valid-fernet-key",
+            )
+        )
+
+
 def test_production_startup_accepts_strong_secret_and_disables_docs():
     strong_secret = secrets.token_urlsafe(64)
-    cfg = Settings(ENVIRONMENT="production", JWT_SECRET_KEY=strong_secret)
+    fernet_key = Fernet.generate_key().decode()
+    cfg = Settings(
+        ENVIRONMENT="production",
+        JWT_SECRET_KEY=strong_secret,
+        MFA_ENCRYPTION_KEY=fernet_key,
+    )
     prod_app = create_app(cfg)
 
     assert prod_app.docs_url is None

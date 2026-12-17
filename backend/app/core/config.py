@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # Optional observability (enabled only when SENTRY_DSN is set)
     SENTRY_DSN: str = ""
 
+    # MFA TOTP secret encryption (Fernet key; REQUIRED in production)
+    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    MFA_ENCRYPTION_KEY: str = ""
+
 
 def validate_startup_settings(cfg: Settings) -> None:
     """Enforces strong secret configuration when ENVIRONMENT == 'production'."""
@@ -68,6 +72,20 @@ def validate_startup_settings(cfg: Settings) -> None:
         raise RuntimeError(
             "Production startup blocked: JWT_SECRET_KEY contains a known placeholder value."
         )
+
+    mfa_key = (cfg.MFA_ENCRYPTION_KEY or "").strip()
+    if not mfa_key or any(marker in mfa_key.lower() for marker in WEAK_SECRET_MARKERS):
+        raise RuntimeError(
+            "Production startup blocked: MFA_ENCRYPTION_KEY must be set to a valid Fernet key."
+        )
+    try:
+        from cryptography.fernet import Fernet
+
+        Fernet(mfa_key.encode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError(
+            "Production startup blocked: MFA_ENCRYPTION_KEY is not a valid Fernet key."
+        ) from exc
 
 
 @lru_cache

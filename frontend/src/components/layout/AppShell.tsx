@@ -77,6 +77,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               },
               { to: "/requests", label: "Arizalar", icon: ClipboardList },
               { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
+              { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
             ],
           },
           {
@@ -116,6 +117,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               items: [
                 { to: "/requests", label: "Arizalar", icon: ClipboardList },
                 { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
+                { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
               ],
             },
           ]
@@ -133,6 +135,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               items: [
                 { to: "/requests", label: "Arizalarim", icon: ClipboardList },
                 { to: "/notifications", label: "Bildirishnomalar", icon: Bell },
+                { to: "/security", label: "Xavfsizlik (MFA)", icon: ShieldCheck },
               ],
             },
           ];
@@ -153,7 +156,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               ? "Topshiriqlar bazasi"
               : location.pathname.startsWith("/audit-logs")
                 ? "Audit jurnali"
-                : location.pathname.startsWith("/student/leaderboard")
+                : location.pathname.startsWith("/security")
+                  ? "Xavfsizlik (MFA)"
+                  : location.pathname.startsWith("/student/leaderboard")
                 ? "Guruh Reytingi"
                 : location.pathname.startsWith("/admin")
                   ? "Boshqaruv paneli"

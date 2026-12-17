@@ -159,6 +159,23 @@ def create_media_token(user_id: uuid.UUID, material_id: uuid.UUID) -> str:
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
+def create_mfa_pending_token(
+    user_id: uuid.UUID,
+    challenge_id: uuid.UUID,
+    *,
+    expire_minutes: int = 5,
+) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "jti": str(challenge_id),
+        "type": "mfa_pending",
+        "iat": now,
+        "exp": now + timedelta(minutes=expire_minutes),
+    }
+    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
 def decode_token(token: str, expected_type: str) -> dict[str, Any]:
     try:
         payload = jwt.decode(

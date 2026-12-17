@@ -150,6 +150,7 @@ def _make_user(
         is_active=True,
         must_change_password=must_change_password,
         initial_password_expires_at=initial_password_expires_at,
+        mfa_enabled=role in {UserRole.SUPER_ADMIN, UserRole.ADMIN},
     )
     u.feature_permissions = None
     return u

@@ -2,10 +2,16 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { authApi } from "../api/endpoints";
 import type { AuthUser } from "../types/lms";
 
+export interface LoginResult {
+  user?: AuthUser;
+  mfaPendingToken?: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<AuthUser>;
+  login: (email: string, password: string) => Promise<LoginResult>;
+  completeMfaLogin: (payload: { mfa_token: string; code?: string; backup_code?: string }) => Promise<AuthUser>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -39,8 +45,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshProfile();
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string): Promise<LoginResult> => {
     const tokens = await authApi.login(email, password);
+    if (tokens.mfa_required && tokens.mfa_token) {
+      return { mfaPendingToken: tokens.mfa_token };
+    }
+    if (!tokens.access_token || !tokens.refresh_token) {
+      throw new Error("Kirish tokenlari olinmadi.");
+    }
+    localStorage.setItem("lms_access_token", tokens.access_token);
+    localStorage.setItem("lms_refresh_token", tokens.refresh_token);
+    const me = await authApi.me();
+    setUser(me);
+    return { user: me };
+  };
+
+  const completeMfaLogin = async (payload: {
+    mfa_token: string;
+    code?: string;
+    backup_code?: string;
+  }): Promise<AuthUser> => {
+    const tokens = await authApi.mfaVerify(payload);
     localStorage.setItem("lms_access_token", tokens.access_token);
     localStorage.setItem("lms_refresh_token", tokens.refresh_token);
     const me = await authApi.me();
@@ -59,7 +84,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshProfile }}>
+    <AuthContext.Provider value={{ user, loading, login, completeMfaLogin, logout, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

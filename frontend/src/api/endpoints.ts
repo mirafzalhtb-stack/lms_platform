@@ -18,6 +18,7 @@ export interface AdminUserItem {
   role: UserRole;
   is_active: boolean;
   must_change_password?: boolean;
+  mfa_enabled?: boolean;
   features: EffectiveFeatures | null;
 }
 
@@ -452,10 +453,45 @@ export interface StudentAttendanceResponse {
 
 export const authApi = {
   login: async (email: string, password: string) => {
-    const { data } = await apiClient.post<{ access_token: string; refresh_token: string }>("/auth/login", {
+    const { data } = await apiClient.post<{
+      access_token: string | null;
+      refresh_token: string | null;
+      must_change_password?: boolean;
+      mfa_required?: boolean;
+      mfa_token?: string | null;
+      mfa_setup_required?: boolean;
+    }>("/auth/login", {
       email,
       password,
     });
+    return data;
+  },
+  mfaVerify: async (payload: { mfa_token: string; code?: string; backup_code?: string }) => {
+    const { data } = await apiClient.post<{
+      access_token: string;
+      refresh_token: string;
+      must_change_password?: boolean;
+    }>("/auth/mfa/verify", payload);
+    return data;
+  },
+  mfaSetup: async () => {
+    const { data } = await apiClient.post<{
+      otpauth_uri: string;
+      qr_data_url: string;
+      manual_key: string;
+      issuer: string;
+    }>("/auth/mfa/setup");
+    return data;
+  },
+  mfaEnable: async (code: string) => {
+    const { data } = await apiClient.post<{
+      mfa_enabled: boolean;
+      backup_codes: string[];
+    }>("/auth/mfa/enable", { code });
+    return data;
+  },
+  mfaDisable: async (payload: { password: string; code: string }) => {
+    const { data } = await apiClient.post<{ mfa_enabled: boolean }>("/auth/mfa/disable", payload);
     return data;
   },
   me: async () => {
@@ -511,6 +547,12 @@ export const adminApi = {
       password_type: "initial" | "random";
       random_password: string | null;
     }>(`/admin/users/${userId}/reset-password`);
+    return data;
+  },
+  resetUserMfa: async (userId: string) => {
+    const { data } = await apiClient.post<{ id: string; email: string; mfa_enabled: boolean }>(
+      `/admin/users/${userId}/reset-mfa`
+    );
     return data;
   },
   toggleUserActive: async (userId: string, is_active: boolean) => {

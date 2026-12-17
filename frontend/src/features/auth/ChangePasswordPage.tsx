@@ -45,7 +45,8 @@ export const ChangePasswordPage: React.FC = () => {
         current_refresh_token: localStorage.getItem("lms_refresh_token"),
       });
       await refreshProfile();
-      if (user.role === "super_admin" || user.role === "admin") navigate("/admin", { replace: true });
+      if (user.mfa_required && !user.mfa_enabled) navigate("/mfa-setup", { replace: true });
+      else if (user.role === "super_admin" || user.role === "admin") navigate("/admin", { replace: true });
       else if (user.role === "teacher") navigate("/teacher", { replace: true });
       else navigate("/student", { replace: true });
     } catch (err) {

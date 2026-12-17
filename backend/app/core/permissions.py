@@ -34,6 +34,17 @@ PASSWORD_CHANGE_ALLOWED_PATHS = {
     "/api/v1/auth/logout",
 }
 
+MFA_SETUP_ALLOWED_PATHS = {
+    "/api/v1/auth/me",
+    "/api/v1/auth/mfa/setup",
+    "/api/v1/auth/mfa/enable",
+    "/api/v1/auth/change-password",
+    "/api/v1/auth/refresh",
+    "/api/v1/auth/logout",
+}
+
+MFA_REQUIRED_ROLES = {UserRole.SUPER_ADMIN, UserRole.ADMIN}
+
 
 async def get_current_user(
     request: Request,
@@ -61,6 +72,18 @@ async def get_current_user(
             detail={
                 "code": "PASSWORD_CHANGE_REQUIRED",
                 "message": "Davom etish uchun avval boshlang'ich parolingizni o'zgartiring.",
+            },
+        )
+    if (
+        user.role in MFA_REQUIRED_ROLES
+        and not bool(user.mfa_enabled)
+        and request.url.path.rstrip("/") not in MFA_SETUP_ALLOWED_PATHS
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "MFA_SETUP_REQUIRED",
+                "message": "Administratorlar uchun ikki bosqichli tasdiqlash (MFA) yoqilishi shart.",
             },
         )
     return user

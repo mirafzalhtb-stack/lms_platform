@@ -152,6 +152,7 @@ chmod 600 .env
 Generate strong random secrets:
 ```bash
 python3 -c "import secrets; print('JWT_SECRET_KEY=' + secrets.token_urlsafe(64))"
+python3 -c "from cryptography.fernet import Fernet; print('MFA_ENCRYPTION_KEY=' + Fernet.generate_key().decode())"
 python3 -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_urlsafe(32))"
 python3 -c "import secrets; print('SEED_ADMIN_PASSWORD=' + secrets.token_urlsafe(20))"
 ```
@@ -164,6 +165,7 @@ Edit `/opt/lms/.env` (`nano /opt/lms/.env`) and set **all** required production 
 - `POSTGRES_PASSWORD=<generated strong password>`
 - `POSTGRES_DB=lms_db`
 - `JWT_SECRET_KEY=<generated 64+ char secret>`
+- `MFA_ENCRYPTION_KEY=<generated Fernet key — required in production for encrypting TOTP secrets>`
 - `SEED_ADMIN_EMAIL=admin@yourdomain.com`
 - `SEED_ADMIN_PASSWORD=<generated strong password>`
 
@@ -503,3 +505,24 @@ Set up **UptimeRobot** (free tier: 50 monitors, 5-minute interval):
 - **Sentry (optional, free Developer tier):** set `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend) in `.env` and rebuild (`docker compose -f docker-compose.prod.yml up -d --build`). Leave both empty to keep Sentry completely disabled.
   - Configured with `traces_sample_rate=0.1`, `send_default_pii=False`, no session replay, and scrubbing for `Authorization`, cookies, passwords, and tokens.
 - **Structured JSON logs & rotation:** the backend logs every HTTP request as single-line JSON (`request_id`, `method`, `path`, `status`, `duration_ms`, `user_id`) and returns `X-Request-ID`. All services in `docker-compose.prod.yml` use Docker `json-file` log rotation (`max-size: 10m`, `max-file: 5`) so logs never fill the disk.
+
+---
+
+## Emergency MFA Recovery (Lost Phone & Backup Codes)
+
+MFA (TOTP) is **mandatory** for `SUPER_ADMIN` and `ADMIN` accounts.
+- If an `ADMIN` (or teacher/student) loses their phone and backup codes, a `SUPER_ADMIN` can click **MFA tiklash** next to that user in **Admin Panel → Users** (this disables their MFA, deletes old backup codes, revokes active refresh tokens, and logs `mfa.reset` to the Audit Log).
+- If the **only `SUPER_ADMIN`** loses both their authenticator phone AND all 10 backup codes, SSH into the server and run the CLI recovery script inside the backend container:
+  ```bash
+  cd /opt/lms
+  docker compose -f docker-compose.prod.yml exec backend \
+    python -m app.scripts.reset_mfa --email admin@yourdomain.com
+  ```
+  *(On a local `docker-compose.yml` setup, omit `-f docker-compose.prod.yml`.)*
+
+  What this script does:
+  1. Clears `mfa_enabled`, `mfa_secret_encrypted`, and `mfa_last_used_step` for that user.
+  2. Deletes all existing backup codes and pending MFA challenges.
+  3. Revokes all active refresh tokens (forces re-login).
+  4. Records a system `mfa.reset` entry in `audit_logs`.
+  5. On next login, the `SUPER_ADMIN` will be redirected immediately to `/mfa-setup` to enroll a new authenticator app and save 10 fresh backup codes.

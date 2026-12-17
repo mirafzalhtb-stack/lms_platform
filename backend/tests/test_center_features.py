@@ -183,6 +183,7 @@ def _make_user(role: UserRole, name: str, email: str) -> User:
         role=role,
         is_active=True,
         must_change_password=False,
+        mfa_enabled=role in {UserRole.SUPER_ADMIN, UserRole.ADMIN},
     )
     u.feature_permissions = None
     return u

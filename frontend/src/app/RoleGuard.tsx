@@ -16,6 +16,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ allowed, children }) => {
   }
   if (!user) return <Navigate to="/login" replace />;
   if (user.must_change_password) return <Navigate to="/change-password" replace />;
+  if (user.mfa_required && !user.mfa_enabled) return <Navigate to="/mfa-setup" replace />;
   if (!allowed.includes(user.role)) {
     const fallback =
       user.role === "super_admin" || user.role === "admin"

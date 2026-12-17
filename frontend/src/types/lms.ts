@@ -13,6 +13,8 @@ export interface AuthUser {
   phone?: string | null;
   role: UserRole;
   must_change_password: boolean;
+  mfa_enabled?: boolean;
+  mfa_required?: boolean;
   features: EffectiveFeatures | null;
 }
 

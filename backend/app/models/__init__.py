@@ -10,7 +10,14 @@ from app.models.payment import PaymentSettings, PaymentSubmission, StudentPaymen
 from app.models.reminder import TeacherReminder
 from app.models.schedule import ScheduleEntry
 from app.models.submission import IeltsAnswer, PythonSubmission, Submission, SubmissionComment, SubmissionFile
-from app.models.user import LoginAttempt, RefreshToken, TeacherFeaturePermission, User
+from app.models.user import (
+    LoginAttempt,
+    MfaBackupCode,
+    MfaChallenge,
+    RefreshToken,
+    TeacherFeaturePermission,
+    User,
+)
 
 __all__ = [
     "Base",

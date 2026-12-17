@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import uuid
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
@@ -8,10 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, get_db
-from app.core.permissions import get_current_user
+from app.core.permissions import MFA_REQUIRED_ROLES, get_current_user
 from app.core.security import (
     DUMMY_PASSWORD_HASH,
     create_access_token,
+    create_mfa_pending_token,
+    decode_token,
     generate_refresh_token,
     hash_opaque_token,
     hash_password,
@@ -19,9 +22,19 @@ from app.core.security import (
     verify_password,
 )
 from app.models.enums import UserRole
-from app.models.user import LoginAttempt, RefreshToken, User
+from app.models.user import LoginAttempt, MfaBackupCode, MfaChallenge, RefreshToken, User
 from app.services.audit_service import audit, role_label_uz
 from app.services.feature_service import get_teacher_default_features
+from app.services.mfa_service import (
+    build_otpauth_uri,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    generate_backup_codes,
+    generate_totp_secret,
+    normalize_backup_code,
+    render_qr_data_url,
+    verify_totp_code,
+)
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 settings = get_settings()
@@ -30,6 +43,9 @@ RATE_LIMIT_WINDOW_MINUTES = 15
 MAX_FAILED_PER_LOGIN = 5
 MAX_FAILED_PER_IP = 20
 LOGIN_ATTEMPT_RETENTION_DAYS = 7
+MFA_MAX_FAILED_ATTEMPTS = 5
+MFA_LOCK_WINDOW_MINUTES = 15
+MFA_PENDING_EXPIRE_MINUTES = 5
 
 
 async def cleanup_old_login_attempts(
@@ -56,10 +72,28 @@ class LoginRequest(BaseModel):
 
 
 class TokenPairResponse(BaseModel):
-    access_token: str
-    refresh_token: str
+    access_token: str | None = None
+    refresh_token: str | None = None
     token_type: str = "bearer"
     must_change_password: bool = False
+    mfa_required: bool = False
+    mfa_token: str | None = None
+    mfa_setup_required: bool = False
+
+
+class MfaEnableRequest(BaseModel):
+    code: str
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_token: str
+    code: str | None = None
+    backup_code: str | None = None
+
+
+class MfaDisableRequest(BaseModel):
+    password: str
+    code: str
 
 
 class RefreshRequest(BaseModel):
@@ -168,6 +202,28 @@ async def login(
             detail="Boshlang'ich parol muddati tugagan. Administratorga murojaat qiling.",
         )
 
+    # If MFA is enabled, do NOT issue real access/refresh tokens yet — issue single-use 5-min mfa_pending token
+    if bool(user.mfa_enabled):
+        challenge = MfaChallenge(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            failed_attempts=0,
+            expires_at=now + timedelta(minutes=MFA_PENDING_EXPIRE_MINUTES),
+            created_at=now,
+        )
+        db.add(challenge)
+        await db.commit()
+        return TokenPairResponse(
+            access_token=None,
+            refresh_token=None,
+            must_change_password=user.must_change_password,
+            mfa_required=True,
+            mfa_token=create_mfa_pending_token(
+                user.id, challenge.id, expire_minutes=MFA_PENDING_EXPIRE_MINUTES
+            ),
+            mfa_setup_required=False,
+        )
+
     db.add(
         LoginAttempt(
             login_identifier=login_id,
@@ -204,7 +260,345 @@ async def login(
         access_token=create_access_token(user.id, user.role.value),
         refresh_token=raw_refresh,
         must_change_password=user.must_change_password,
+        mfa_required=False,
+        mfa_setup_required=user.role in MFA_REQUIRED_ROLES and not bool(user.mfa_enabled),
     )
+
+
+@router.post("/mfa/setup")
+async def setup_mfa(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Generates a new encrypted TOTP secret, otpauth URI, and QR PNG data URL without enabling MFA yet."""
+    if bool(current_user.mfa_enabled):
+        raise HTTPException(status_code=400, detail="MFA allaqachon yoqilgan.")
+
+    secret = generate_totp_secret()
+    current_user.mfa_secret_encrypted = encrypt_totp_secret(secret)
+    current_user.mfa_last_used_step = None
+
+    otpauth_uri = build_otpauth_uri(secret, current_user.email)
+    qr_data_url = render_qr_data_url(otpauth_uri)
+
+    await audit(
+        db,
+        current_user,
+        "mfa.setup",
+        ("user", current_user.id),
+        f"{role_label_uz(current_user.role)} {current_user.full_name} MFA sozlashni boshladi",
+        changes={"mfa_secret": {"old": None, "new": "***"}},
+        request=request,
+    )
+    await db.commit()
+    return {
+        "otpauth_uri": otpauth_uri,
+        "qr_data_url": qr_data_url,
+        "manual_key": secret,
+        "issuer": "LMS Platform",
+    }
+
+
+@router.post("/mfa/enable")
+async def enable_mfa(
+    body: MfaEnableRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Verifies a TOTP code, enables MFA, and returns 10 one-time backup codes ONCE."""
+    if bool(current_user.mfa_enabled):
+        raise HTTPException(status_code=400, detail="MFA allaqachon yoqilgan.")
+    if not current_user.mfa_secret_encrypted:
+        raise HTTPException(status_code=400, detail="Avval MFA sozlash (setup) bosqichini bajaring.")
+
+    try:
+        secret = decrypt_totp_secret(current_user.mfa_secret_encrypted)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="MFA kalitini o'qib bo'lmadi.") from exc
+
+    matched_step = verify_totp_code(
+        secret,
+        body.code,
+        last_used_step=current_user.mfa_last_used_step,
+    )
+    if matched_step is None:
+        await audit(
+            db,
+            current_user,
+            "mfa.verify_failed",
+            ("user", current_user.id),
+            f"{role_label_uz(current_user.role)} {current_user.full_name} MFA yoqishda noto'g'ri kod kiritdi",
+            changes={"stage": {"old": None, "new": "enable"}},
+            request=request,
+        )
+        await db.commit()
+        raise HTTPException(status_code=400, detail="Tasdiqlash kodi noto'g'ri yoki muddati o'tgan.")
+
+    now = datetime.now(timezone.utc)
+    current_user.mfa_enabled = True
+    current_user.mfa_last_used_step = matched_step
+
+    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == current_user.id))
+    plain_codes = generate_backup_codes(10)
+    for code in plain_codes:
+        db.add(
+            MfaBackupCode(
+                id=uuid.uuid4(),
+                user_id=current_user.id,
+                code_hash=hash_password(normalize_backup_code(code)),
+                used_at=None,
+                created_at=now,
+            )
+        )
+
+    await audit(
+        db,
+        current_user,
+        "mfa.enable",
+        ("user", current_user.id),
+        f"{role_label_uz(current_user.role)} {current_user.full_name} ikki bosqichli tasdiqlashni (MFA) yoqdi",
+        changes={
+            "mfa_enabled": {"old": False, "new": True},
+            "backup_codes": {"old": None, "new": "***"},
+        },
+        request=request,
+    )
+    await db.commit()
+    return {
+        "mfa_enabled": True,
+        "backup_codes": plain_codes,
+    }
+
+
+@router.post("/mfa/verify", response_model=TokenPairResponse)
+async def verify_mfa_login(
+    body: MfaVerifyRequest,
+    request: Request,
+    user_agent: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> TokenPairResponse:
+    """Completes MFA login by exchanging a single-use mfa_pending token + TOTP/backup code for real tokens."""
+    if not (body.code or "").strip() and not (body.backup_code or "").strip():
+        raise HTTPException(status_code=400, detail="Tasdiqlash kodi yoki zaxira kod kiritilishi kerak.")
+
+    try:
+        payload = decode_token(body.mfa_token, expected_type="mfa_pending")
+        user_id = uuid.UUID(payload["sub"])
+        challenge_id = uuid.UUID(payload["jti"])
+    except (ValueError, KeyError):
+        raise HTTPException(status_code=401, detail="MFA token yaroqsiz yoki muddati tugagan.")
+
+    now = datetime.now(timezone.utc)
+    challenge = await db.get(MfaChallenge, challenge_id)
+    if (
+        not challenge
+        or challenge.user_id != user_id
+        or challenge.used_at is not None
+        or now > challenge.expires_at
+    ):
+        raise HTTPException(status_code=401, detail="MFA token yaroqsiz yoki allaqachon ishlatilgan.")
+
+    user = await db.get(User, user_id)
+    if not user or not user.is_active or not bool(user.mfa_enabled) or not user.mfa_secret_encrypted:
+        raise HTTPException(status_code=401, detail="Foydalanuvchi faol emas yoki MFA yoqilmagan.")
+
+    mfa_login_key = f"mfa:{user.id}"
+    window_start = now - timedelta(minutes=MFA_LOCK_WINDOW_MINUTES)
+    recent_failed = (
+        await db.scalar(
+            select(func.count(LoginAttempt.id)).where(
+                LoginAttempt.login_identifier == mfa_login_key,
+                LoginAttempt.succeeded.is_(False),
+                LoginAttempt.attempted_at >= window_start,
+            )
+        )
+        or 0
+    )
+    if challenge.failed_attempts >= MFA_MAX_FAILED_ATTEMPTS or recent_failed >= MFA_MAX_FAILED_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Juda ko'p noto'g'ri MFA urinishlari. 15 daqiqadan keyin qayta urinib ko'ring.",
+        )
+
+    client_ip = _extract_client_ip(request)
+    used_backup_code = False
+    remaining_backup_codes: int | None = None
+
+    if (body.code or "").strip():
+        try:
+            secret = decrypt_totp_secret(user.mfa_secret_encrypted)
+        except ValueError as exc:
+            raise HTTPException(status_code=500, detail="MFA kalitini o'qib bo'lmadi.") from exc
+        matched_step = verify_totp_code(
+            secret,
+            body.code or "",
+            last_used_step=user.mfa_last_used_step,
+            now=now,
+        )
+        verified = matched_step is not None
+        if verified:
+            user.mfa_last_used_step = matched_step
+    else:
+        normalized = normalize_backup_code(body.backup_code or "")
+        unused_codes = (
+            await db.scalars(
+                select(MfaBackupCode).where(
+                    MfaBackupCode.user_id == user.id,
+                    MfaBackupCode.used_at.is_(None),
+                )
+            )
+        ).all()
+        matched_row: MfaBackupCode | None = None
+        for row in unused_codes:
+            if verify_password(normalized, row.code_hash):
+                matched_row = row
+                break
+        verified = matched_row is not None
+        if matched_row is not None:
+            matched_row.used_at = now
+            used_backup_code = True
+            remaining_backup_codes = max(0, len(unused_codes) - 1)
+
+    if not verified:
+        challenge.failed_attempts += 1
+        db.add(
+            LoginAttempt(
+                login_identifier=mfa_login_key,
+                ip_address=client_ip,
+                succeeded=False,
+                attempted_at=now,
+            )
+        )
+        await audit(
+            db,
+            user,
+            "mfa.verify_failed",
+            ("user", user.id),
+            f"{role_label_uz(user.role)} {user.full_name} kirishda noto'g'ri MFA kodi kiritdi",
+            changes={"method": {"old": None, "new": "backup_code" if (body.backup_code or "").strip() else "totp"}},
+            request=request,
+        )
+        await db.commit()
+        if challenge.failed_attempts >= MFA_MAX_FAILED_ATTEMPTS or (recent_failed + 1) >= MFA_MAX_FAILED_ATTEMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Juda ko'p noto'g'ri MFA urinishlari. 15 daqiqadan keyin qayta urinib ko'ring.",
+            )
+        raise HTTPException(status_code=401, detail="MFA kodi noto'g'ri yoki allaqachon ishlatilgan.")
+
+    # Mark single-use challenge as consumed
+    challenge.used_at = now
+    db.add(
+        LoginAttempt(
+            login_identifier=user.email.lower(),
+            ip_address=client_ip,
+            succeeded=True,
+            attempted_at=now,
+        )
+    )
+    prev_login = user.last_login_at
+    user.last_login_at = now
+    raw_refresh, token_hash = generate_refresh_token()
+    db.add(
+        RefreshToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            user_agent=(user_agent or "")[:300],
+            created_at=now,
+            expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        )
+    )
+    if used_backup_code:
+        await audit(
+            db,
+            user,
+            "mfa.backup_code_used",
+            ("user", user.id),
+            f"{role_label_uz(user.role)} {user.full_name} bir martalik zaxira koddan foydalandi ({remaining_backup_codes} ta qoldi)",
+            changes={"remaining_backup_codes": {"old": None, "new": remaining_backup_codes}},
+            request=request,
+        )
+    if user.role in {UserRole.ADMIN, UserRole.SUPER_ADMIN}:
+        await audit(
+            db,
+            user,
+            "auth.admin_login_success",
+            ("user", user.id),
+            f"{role_label_uz(user.role)} {user.full_name} ({user.email}) MFA orqali tizimga kirdi",
+            changes={"last_login_at": {"old": prev_login, "new": now}},
+            request=request,
+        )
+    await db.commit()
+
+    return TokenPairResponse(
+        access_token=create_access_token(user.id, user.role.value),
+        refresh_token=raw_refresh,
+        must_change_password=user.must_change_password,
+        mfa_required=False,
+        mfa_setup_required=False,
+    )
+
+
+@router.post("/mfa/disable")
+async def disable_mfa(
+    body: MfaDisableRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Disables MFA for TEACHER/STUDENT accounts after verifying password + current TOTP code."""
+    if current_user.role in MFA_REQUIRED_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Administratorlar uchun MFA majburiy — uni o'chirib bo'lmaydi.",
+        )
+    if not bool(current_user.mfa_enabled) or not current_user.mfa_secret_encrypted:
+        raise HTTPException(status_code=400, detail="MFA yoqilmagan.")
+    if not verify_password(body.password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Joriy parol noto'g'ri.")
+
+    try:
+        secret = decrypt_totp_secret(current_user.mfa_secret_encrypted)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="MFA kalitini o'qib bo'lmadi.") from exc
+
+    matched_step = verify_totp_code(
+        secret,
+        body.code,
+        last_used_step=current_user.mfa_last_used_step,
+    )
+    if matched_step is None:
+        await audit(
+            db,
+            current_user,
+            "mfa.verify_failed",
+            ("user", current_user.id),
+            f"{role_label_uz(current_user.role)} {current_user.full_name} MFA o'chirishda noto'g'ri kod kiritdi",
+            changes={"stage": {"old": None, "new": "disable"}},
+            request=request,
+        )
+        await db.commit()
+        raise HTTPException(status_code=400, detail="Tasdiqlash kodi noto'g'ri.")
+
+    current_user.mfa_enabled = False
+    current_user.mfa_secret_encrypted = None
+    current_user.mfa_last_used_step = None
+    await db.execute(delete(MfaBackupCode).where(MfaBackupCode.user_id == current_user.id))
+    await db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == current_user.id))
+
+    await audit(
+        db,
+        current_user,
+        "mfa.disable",
+        ("user", current_user.id),
+        f"{role_label_uz(current_user.role)} {current_user.full_name} ikki bosqichli tasdiqlashni (MFA) o'chirdi",
+        changes={"mfa_enabled": {"old": True, "new": False}},
+        request=request,
+    )
+    await db.commit()
+    return {"mfa_enabled": False}
 
 
 @router.post("/change-password")
@@ -326,5 +720,7 @@ async def get_me(
         "phone": current_user.phone,
         "role": current_user.role,
         "must_change_password": current_user.must_change_password,
+        "mfa_enabled": bool(current_user.mfa_enabled),
+        "mfa_required": current_user.role in MFA_REQUIRED_ROLES,
         "features": features.__dict__ if features else None,
     }
