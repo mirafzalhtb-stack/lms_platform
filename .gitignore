@@ -1,6 +1,10 @@
 # Environment
 .env
 
+# Backups & rclone credentials (NEVER commit)
+rclone/
+backups/
+
 # Python
 __pycache__/
 *.py[cod]

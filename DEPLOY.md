@@ -193,7 +193,7 @@ It should return `<VM_PUBLIC_IP>`.
 On the server as `deploy`:
 ```bash
 cd /opt/lms
-chmod +x scripts/deploy.sh scripts/backup.sh
+chmod +x scripts/deploy.sh scripts/backup.sh scripts/restore_from_drive.sh
 ./scripts/deploy.sh
 ```
 
@@ -243,10 +243,93 @@ From now on, every push to `main` (or manual click on **Actions → Test and Dep
 
 ---
 
-## Daily Backups & Restore (`scripts/backup.sh`)
+## Daily Encrypted Backups to Google Drive (`scripts/backup.sh`)
 
-### Enable daily automatic backups (14-day retention)
-On the VM as `deploy`, create the backup folder and open crontab:
+`scripts/backup.sh` creates a daily PostgreSQL dump (`.sql.gz`) and uploads archive (`.tar.gz`), **encrypts both with `rclone` crypt**, uploads them to Google Drive via the official `rclone/rclone` Docker image (no host `rclone` installation needed), verifies uploaded sizes, keeps **14 days locally** and **30 days on Google Drive**, and sends optional Telegram alerts.
+
+> **Important (Personal Google Accounts):** Google **service accounts cannot store files in a personal "My Drive"** (they have zero personal Drive storage quota and require a paid Google Workspace Shared Drive). For a personal Google account, always use **OAuth**.
+
+### 1. One-time Google Drive + Encryption Setup (Docker only)
+
+All rclone config lives in `./rclone/rclone.conf` (ignored by Git, `chmod 600`).
+
+#### A) Create the `rclone` folder and start interactive config
+On **Linux / macOS / Git Bash** (from the repo root, e.g. `/opt/lms`):
+```bash
+mkdir -p ./rclone
+docker run --rm -it -v ./rclone:/config/rclone rclone/rclone config
+```
+*(In **Windows PowerShell**, use `-v "${PWD}/rclone:/config/rclone"` instead of `./rclone`.)*
+
+If your server has **no web browser** (headless Oracle Cloud VM), run the wizard on your **laptop** (which has a browser) — or run `rclone authorize "drive"` on your laptop via Docker:
+```bash
+# On a laptop with a browser (exposes rclone's temporary OAuth callback port 53682):
+docker run --rm -it -p 53682:53682 -v ./rclone:/config/rclone rclone/rclone config
+```
+If you configured `rclone.conf` on your laptop, copy it securely to the Linux server:
+```bash
+scp ./rclone/rclone.conf deploy@<VM_PUBLIC_IP>:/opt/lms/rclone/rclone.conf
+ssh deploy@<VM_PUBLIC_IP> "chmod 700 /opt/lms/rclone && chmod 600 /opt/lms/rclone/rclone.conf"
+```
+
+#### B) Step 1 inside `rclone config`: Create the `gdrive` remote (OAuth)
+1. Press `n` (New remote) → Name: `gdrive`
+2. Storage type: `drive` (Google Drive)
+3. `client_id` / `client_secret`: press Enter to leave blank (or enter your own Google Cloud OAuth desktop credentials)
+4. `scope`: choose `1` (`Full access all files`, or `drive.file` if restricted to rclone-created files)
+5. `service_account_file`: **leave blank** (press Enter — do NOT use a service account on personal Drive)
+6. `Edit advanced config?`: `n`
+7. `Use web browser to automatically authenticate rclone with remote?`:
+   - On a machine **with a browser** (and `-p 53682:53682`): choose `y`, complete Google OAuth sign-in in the browser.
+   - On a **headless server**: choose `n`, run `docker run --rm -it -p 53682:53682 rclone/rclone authorize "drive"` on your laptop, and paste the resulting JSON token back into the server terminal.
+8. `Configure this as a Shared Drive (Team Drive)?`: `n`
+9. Confirm with `y`.
+
+#### C) Step 2 inside `rclone config`: Create the encrypted `gdrive-crypt` remote
+The database dump contains personal student/teacher data and password hashes, so it **must** be encrypted before leaving the server:
+1. Press `n` (New remote) → Name: `gdrive-crypt`
+2. Storage type: `crypt` (Encrypt/Decrypt a remote)
+3. `remote`: `gdrive:lms-backups`
+4. `filename_encryption`: `standard` (encrypts filenames on Drive)
+5. `directory_name_encryption`: `true`
+6. `Password`: choose `g` (generate a strong random password, e.g. 128-bit or 256-bit) — **COPY THIS PASSWORD NOW**
+7. `Password2 (salt)`: choose `g` (generate a strong random salt password) — **COPY THIS PASSWORD NOW**
+8. Confirm with `y`, then `q` to quit.
+
+Lock down permissions on Linux:
+```bash
+chmod 700 ./rclone
+chmod 600 ./rclone/rclone.conf
+```
+
+> **CRITICAL WARNING — Save Your Crypt Passwords Outside Git!**
+> Store both the `gdrive-crypt` password and salt password (and a secure offline copy of `rclone.conf`) in a **password manager** or encrypted offline vault — **never commit them to Git**.
+> **If you lose these crypt passwords, every encrypted backup on Google Drive is permanently unrecoverable.**
+
+### 2. Optional Telegram Backup Notifications
+
+To receive a Telegram alert on failure and a short daily confirmation (file names + sizes) on success:
+1. Create a bot via `@BotFather` and copy the bot token.
+2. Send a message to your bot (or add it to your private ops group) and get the chat ID (e.g. via `@userinfobot` or `getUpdates`).
+3. Add both to `.env` (leave them blank to skip notifications; tokens are never printed in logs):
+   ```env
+   TELEGRAM_BOT_TOKEN=123456789:ABCDEF...
+   TELEGRAM_ALERT_CHAT_ID=-1001234567890
+   ```
+   *(If running on a laptop with `docker-compose.yml` instead of `docker-compose.prod.yml`, also set `BACKUP_COMPOSE_FILE=docker-compose.yml` in `.env`.)*
+
+Test one backup manually right now:
+```bash
+./scripts/backup.sh
+ls -lh ./backups
+```
+
+---
+
+### 3. Schedule Automatic Daily Backups
+
+#### Option A: Linux `cron` Example (Ubuntu / Oracle Cloud VM)
+On the server as `deploy`:
 ```bash
 mkdir -p /opt/lms/backups
 crontab -e
@@ -255,13 +338,55 @@ Add this line to run daily at **03:30 UTC**:
 ```cron
 30 3 * * * /opt/lms/scripts/backup.sh >> /opt/lms/backups/backup.log 2>&1
 ```
-Run once manually to verify:
-```bash
-/opt/lms/scripts/backup.sh
-ls -lh /opt/lms/backups
+
+#### Option B: Windows Task Scheduler Example (Windows Laptop + Docker Desktop)
+Requires **Docker Desktop** running and **Git for Windows** (`C:\Program Files\Git\bin\bash.exe`).
+
+**Quick PowerShell setup (run once in PowerShell as Administrator):**
+```powershell
+$RepoDir = "C:\lms-platform"   # Change to your actual repo path
+$BashExe = "C:\Program Files\Git\bin\bash.exe"
+$Action = New-ScheduledTaskAction `
+  -Execute $BashExe `
+  -Argument "-lc 'cd ""$RepoDir"" && ./scripts/backup.sh >> ./backups/backup.log 2>&1'"
+$Trigger = New-ScheduledTaskTrigger -Daily -At 3:30AM
+$Settings = New-ScheduledTaskSettingsSet `
+  -StartWhenAvailable `
+  -WakeToRun `
+  -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+Register-ScheduledTask `
+  -TaskName "LMS Daily Encrypted Backup" `
+  -Action $Action `
+  -Trigger $Trigger `
+  -Settings $Settings `
+  -Description "Daily PostgreSQL + uploads encrypted backup to Google Drive"
 ```
 
-### Restore from a backup
+**Or via Task Scheduler GUI (`taskschd.msc`):**
+1. Click **Create Task...** → Name: `LMS Daily Encrypted Backup`.
+2. **Triggers** → New → Daily at `03:30`.
+3. **Actions** → New → Start a program:
+   - **Program/script:** `C:\Program Files\Git\bin\bash.exe`
+   - **Add arguments:** `-lc "./scripts/backup.sh >> ./backups/backup.log 2>&1"`
+   - **Start in:** `C:\lms-platform` *(your repo folder)*
+4. **Settings** → check **"Run task as soon as possible after a scheduled start is missed"** (helpful if the laptop was asleep at 03:30).
+
+---
+
+### 4. Restore from Google Drive (`scripts/restore_from_drive.sh`)
+
+To list available encrypted backups on Google Drive, download & decrypt one, verify integrity, and restore both PostgreSQL and the uploads volume (with an explicit `YES` confirmation prompt before overwriting live data):
+
+```bash
+cd /opt/lms
+./scripts/restore_from_drive.sh
+```
+Or pass a specific timestamp directly:
+```bash
+./scripts/restore_from_drive.sh 2026-12-17_033000
+```
+
+#### Restore from a local backup file (without Drive)
 1. **Restore PostgreSQL database:**
    ```bash
    cd /opt/lms
@@ -284,3 +409,37 @@ ls -lh /opt/lms/backups
      sh -c "rm -rf /uploads/* && tar -xzf /backups/lms_uploads_YYYY-MM-DD_HHMMSS.tar.gz -C /uploads"
    docker compose -f docker-compose.prod.yml start backend
    ```
+
+---
+
+### 5. Monthly "Test Restore" Checklist
+
+A backup is only real if you have tested restoring it. Once a month (takes ~5 minutes, **does not touch production data**):
+
+- [ ] **1. Check Drive & encryption:** Open Google Drive → `lms-backups` folder in a browser and confirm filenames are encrypted gibberish (not readable `lms_db_*.sql.gz`) and recent files exist within the last 24 hours.
+- [ ] **2. Verify crypt password backup:** Confirm you can still access your saved `gdrive-crypt` password + salt in your password manager (outside Git).
+- [ ] **3. Download & decrypt the latest backup into a temp folder:**
+  ```bash
+  mkdir -p /tmp/lms-restore-test
+  LATEST_DB=$(docker run --rm -v ./rclone:/config/rclone rclone/rclone lsf --files-only gdrive-crypt: | grep '^lms_db_' | sort -r | head -n 1)
+  LATEST_UP=$(docker run --rm -v ./rclone:/config/rclone rclone/rclone lsf --files-only gdrive-crypt: | grep '^lms_uploads_' | sort -r | head -n 1)
+  docker run --rm -v ./rclone:/config/rclone -v /tmp/lms-restore-test:/out rclone/rclone copyto "gdrive-crypt:${LATEST_DB}" "/out/${LATEST_DB}"
+  docker run --rm -v ./rclone:/config/rclone -v /tmp/lms-restore-test:/out rclone/rclone copyto "gdrive-crypt:${LATEST_UP}" "/out/${LATEST_UP}"
+  ```
+- [ ] **4. Test-restore the SQL dump into a disposable PostgreSQL 16 container:**
+  ```bash
+  docker run -d --name lms-restore-verify -e POSTGRES_USER=lms -e POSTGRES_PASSWORD=verifypass -e POSTGRES_DB=lms_db postgres:16-alpine
+  sleep 5
+  gunzip -c "/tmp/lms-restore-test/${LATEST_DB}" | docker exec -i lms-restore-verify psql -U lms -d lms_db -v ON_ERROR_STOP=1 >/dev/null
+  docker exec lms-restore-verify psql -U lms -d lms_db -c "SELECT count(*) AS users FROM users; SELECT count(*) AS groups FROM study_groups; SELECT count(*) AS submissions FROM submissions;"
+  ```
+- [ ] **5. Verify uploads archive integrity:**
+  ```bash
+  tar -tzf "/tmp/lms-restore-test/${LATEST_UP}" | head -n 20
+  ```
+- [ ] **6. Clean up disposable container and decrypted temp files:**
+  ```bash
+  docker rm -f lms-restore-verify
+  rm -rf /tmp/lms-restore-test
+  ```
+- [ ] **7. Verify alerts & logs:** Confirm Telegram daily success notifications are arriving and `./backups/backup.log` shows no errors. Record the test date in your ops log.
